@@ -99,11 +99,9 @@ export async function placeOrder(
           );
         }
 
-        // 2. Load profile and cart inside the same transaction.
-        const [profile, cart] = await Promise.all([
-          findProfileByUserId(userId, session),
-          findCartByUserId(userId, session),
-        ]);
+        // 2. Load profile and cart sequentially inside the same transaction.
+        const profile = await findProfileByUserId(userId, session);
+        const cart = await findCartByUserId(userId, session);
         if (!profile) {
           throw new AppError("NOT_FOUND", "User profile not found.");
         }
@@ -114,13 +112,14 @@ export async function placeOrder(
           );
         }
 
-        const [restaurantDoc, dishDocs] = await Promise.all([
-          findRestaurantById(cart.restaurantId, session),
-          findDishesByIds(
-            cart.items.map((item) => item.dishId),
-            session,
-          ),
-        ]);
+        const restaurantDoc = await findRestaurantById(
+          cart.restaurantId,
+          session,
+        );
+        const dishDocs = await findDishesByIds(
+          cart.items.map((item) => item.dishId),
+          session,
+        );
         if (!restaurantDoc) {
           throw new AppError(
             "NOT_FOUND",
