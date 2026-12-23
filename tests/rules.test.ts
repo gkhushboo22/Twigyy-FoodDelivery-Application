@@ -97,6 +97,51 @@ describe("diet and allergen safety rules (real dataset items)", () => {
     expect(customRules.allergenTerms).toContain("mustard");
     expect(customRules.nameTerms).toContain("mustard");
   });
+
+  it("handles groundnut, tree-nut, shell fish, '<x> allergy', '<x>-free', and 'no <x>'", () => {
+    expect(normalizeAllergenList(["groundnut"])).toEqual(["peanut"]);
+    expect(normalizeAllergenList(["ground-nuts"])).toEqual(["peanut"]);
+    expect(normalizeAllergenList(["tree-nut"])).toEqual(["tree_nut"]);
+    expect(normalizeAllergenList(["shell fish"])).toEqual(["shellfish"]);
+    expect(normalizeAllergenList(["shell-fish allergy"])).toEqual(["shellfish"]);
+    expect(normalizeAllergenList(["nut-free"])).toEqual(["peanut", "tree_nut"]);
+    expect(normalizeAllergenList(["dairy-free"])).toEqual(["dairy"]);
+    expect(normalizeAllergenList(["peanut allergy"])).toEqual(["peanut"]);
+    expect(normalizeAllergenList(["no peanuts"])).toEqual(["peanut"]);
+    expect(normalizeAllergenList(["no tree-nut"])).toEqual(["tree_nut"]);
+    expect(normalizeAllergenList(["no dairy"])).toEqual(["dairy"]);
+    expect(normalizeAllergenList(["seafood allergy"])).toEqual(["fish", "shellfish"]);
+    expect(normalizeAllergenList(["mustard-free"])).toEqual(["mustard"]);
+    expect(normalizeAllergenList(["no fish"])).toEqual(["fish"]);
+
+    const d0003 = getDish("D0003"); // tree_nut, gluten
+    const d0010 = getDish("D0010"); // peanut
+    expect(evaluateDishSafety(d0003, "veg", ["tree-nut"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0003, "veg", ["nut-free"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0003, "veg", ["no gluten"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0010, "veg", ["groundnut"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0010, "veg", ["peanut allergy"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0010, "veg", ["no peanut"]).code).toBe("ALLERGEN_BLOCKED");
+    expect(evaluateDishSafety(d0010, "veg", ["nut-free"]).code).toBe("ALLERGEN_BLOCKED");
+
+    const dairyDish = dishesJson.find((d) => d.allergens.includes("dairy"));
+    expect(dairyDish).toBeDefined();
+    expect(evaluateDishSafety(getDish(dairyDish!.id), "nonveg", ["dairy-free"]).code).toBe(
+      "ALLERGEN_BLOCKED",
+    );
+
+    const shellfishDish = dishesJson.find((d) => d.allergens.includes("shellfish"));
+    expect(shellfishDish).toBeDefined();
+    expect(
+      evaluateDishSafety(getDish(shellfishDish!.id), "nonveg", ["shell fish allergy"]).code,
+    ).toBe("ALLERGEN_BLOCKED");
+
+    const fishDish = dishesJson.find((d) => /fish/i.test(d.name));
+    expect(fishDish).toBeDefined();
+    expect(evaluateDishSafety(getDish(fishDish!.id), "nonveg", ["no fish"]).code).toBe(
+      "ALLERGEN_BLOCKED",
+    );
+  });
 });
 
 describe("opening hours in Asia/Kolkata", () => {

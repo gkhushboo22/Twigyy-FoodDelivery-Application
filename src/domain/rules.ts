@@ -12,11 +12,16 @@ const KNOWN_ALLERGEN_SET: ReadonlySet<string> = new Set<string>(KNOWN_ALLERGENS)
 const ALLERGEN_ALIASES: Record<string, readonly string[]> = {
   peanut: ["peanut"],
   peanuts: ["peanut"],
+  groundnut: ["peanut"],
+  groundnuts: ["peanut"],
+  "ground nut": ["peanut"],
+  "ground nuts": ["peanut"],
   nut: ["peanut", "tree_nut"],
   nuts: ["peanut", "tree_nut"],
   "tree nut": ["tree_nut"],
   "tree nuts": ["tree_nut"],
   treenut: ["tree_nut"],
+  treenuts: ["tree_nut"],
   tree_nut: ["tree_nut"],
   tree_nuts: ["tree_nut"],
   milk: ["dairy"],
@@ -29,6 +34,7 @@ const ALLERGEN_ALIASES: Record<string, readonly string[]> = {
   egg: ["egg"],
   eggs: ["egg"],
   shellfish: ["shellfish"],
+  "shell fish": ["shellfish"],
   prawn: ["shellfish"],
   prawns: ["shellfish"],
   seafood: ["shellfish"],
@@ -42,7 +48,22 @@ export interface NormalizedAllergenRules {
 }
 
 export function normalizeAllergenTerm(raw: string): string {
-  return raw.trim().toLowerCase().replaceAll(/\s+/g, " ");
+  let cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[-–—]+/g, " ")
+    .replaceAll(/\s+/g, " ");
+
+  let previous: string;
+  do {
+    previous = cleaned;
+    cleaned = cleaned
+      .replace(/^(?:no|without|avoid|allergic to)\s+/, "")
+      .replace(/\s+(?:allergy|allergies|intolerance|free)$/, "")
+      .trim();
+  } while (cleaned !== previous);
+
+  return cleaned;
 }
 
 export function buildAllergenRules(rawAllergens: readonly string[]): NormalizedAllergenRules {
