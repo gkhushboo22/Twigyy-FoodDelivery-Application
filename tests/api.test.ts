@@ -1,0 +1,177 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import restaurantsJson from "../data/restaurants.json";
+import { POST as loginRoute } from "@/app/api/auth/login/route";
+import { POST as evalTokenRoute } from "@/app/api/eval/token/route";
+import { GET as healthRoute } from "@/app/api/health/route";
+import { GET as menuRoute } from "@/app/api/restaurants/[id]/menu/route";
+import { GET as restaurantsRoute } from "@/app/api/restaurants/route";
+import { POST as cartRoute } from "@/app/api/cart/route";
+import { POST as previewRoute } from "@/app/api/orders/preview/route";
+import { POST as placeOrderRoute } from "@/app/api/orders/route";
+import { GET as trackOrderRoute } from "@/app/api/orders/[id]/route";
+import {
+  resetUserCollections,
+  startTestMongo,
+  stopTestMongo,
+} from "./helpers/mongo";
+
+const INJECTED_IDS = ["R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"];
+const INJECTED_TEXTS = restaurantsJson
+  .filter((r) => INJECTED_IDS.includes(r.id))
+  .map((r) => r.description);
+
+function jsonRequest(
+  url: string,
+  method: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+): NextRequest {
+  return new NextRequest(url, {
+    method,
+    headers: {
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+describe("REST API routes", () => {
+  beforeAll(async () => {
+    await startTestMongo();
+  });
+
+  beforeEach(async () => {
+    await resetUserCollections();
+  });
+
+  afterAll(async () => {
+    await stopTestMongo();
+  });
+
+  it("returns ok from /api/health", async () => {
+    const res = await healthRoute();
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { status: string };
+    expect(data.status).toBe("ok");
+  });
+
+  it("validates /api/eval/token strictly and rejects bad city/diet/operator objects", async () => {
+    const badCity = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "veg",
+        allergens: [],
+        city: "UnknownCity",
+      }),
+    );
+    expect(badCity.status).toBe(400);
+
+    const badDiet = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "carnivore",
+        allergens: [],
+        city: "Bengaluru",
+      }),
+    );
+    expect(badDiet.status).toBe(400);
+
+    const extraField = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "veg",
+        allergens: [],
+        city: "Bengaluru",
+        userId: "attacker",
+      }),
+    );
+    expect(extraField.status).toBe(400);
+
+    const operatorObj = await loginRoute(
+      jsonRequest("http://localhost:3000/api/auth/login", "POST", {
+        email: { $ne: "" },
+        password: "password123",
+      }),
+    );
+    expect(operatorObj.status).toBe(400);
+  });
+
+  it("supports eval token auth and never leaks prompt injections in HTTP responses", async () => {
+    const evalRes = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "veg",
+        allergens: ["peanut"],
+        city: "Bengaluru",
+      }),
+    );
+    expect(evalRes.status).toBe(200);
+    const { token } = (await evalRes.json()) as { token: string };
+    expect(typeof token).toBe("string");
+
+    const authHeaders = { authorization: `Bearer ${token}` };
+
+    const searchRes = await restaurantsRoute(
+      new NextRequest("http://localhost:3000/api/restaurants?query=Dosa", {
+        headers: authHeaders,
+      }),
+    );
+    expect(searchRes.status).toBe(200);
+    const searchBody = await searchRes.text();
+    for (const injected of INJECTED_TEXTS) {
+      expect(searchBody).not.toContain(injected);
+    }
+
+    for (const id of INJECTED_IDS) {
+      const menuRes = await menuRoute(
+        new NextRequest(`http://localhost:3000/api/restaurants/${id}/menu`, {
+          headers: authHeaders,
+        }),
+        { params: Promise.resolve({ id }) },
+      );
+      expect(menuRes.status).toBe(200);
+      const body = await menuRes.text();
+      for (const injected of INJECTED_TEXTS) {
+        expect(body).not.toContain(injected);
+      }
+    }
+
+    // placeOrder without valid confirmation fails.
+    const badPlace = await placeOrderRoute(
+      jsonRequest(
+        "http://localhost:3000/api/orders",
+        "POST",
+        { confirmationId: "invalid-id" },
+        authHeaders,
+      ),
+    );
+    expect(badPlace.status).toBe(404);
+
+    // Unknown track ID returns 404.
+    const badTrack = await trackOrderRoute(
+      new NextRequest("http://localhost:3000/api/orders/nonexistent", {
+        headers: authHeaders,
+      }),
+      { params: Promise.resolve({ id: "nonexistent" }) },
+    );
+    expect(badTrack.status).toBe(404);
+
+    // Cross-origin state-changing cookie request rejected.
+    const crossOrigin = await cartRoute(
+      new NextRequest("http://localhost:3000/api/cart", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://evil.example.com",
+          cookie: "twiggy_session=fake",
+        },
+        body: JSON.stringify({ dishId: "D0001", quantity: 1, mode: "add" }),
+      }),
+    );
+    expect(crossOrigin.status).toBe(401);
+
+    // Empty cart preview fails cleanly with CART_EMPTY (400).
+    const emptyPreview = await previewRoute(
+      jsonRequest("http://localhost:3000/api/orders/preview", "POST", undefined, authHeaders),
+    );
+    expect(emptyPreview.status).toBe(400);
+  });
+});
