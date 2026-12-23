@@ -7,7 +7,7 @@ import path from "node:path";
  */
 export function loadEnvFiles(
   cwd: string = process.cwd(),
-  targetEnv: NodeJS.ProcessEnv = process.env,
+  targetEnv: Record<string, string | undefined> = process.env,
 ): string[] {
   const loaded: string[] = [];
 

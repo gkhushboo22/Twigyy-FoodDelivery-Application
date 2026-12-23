@@ -39,7 +39,7 @@ describe("loadEnvFiles", () => {
       "utf8",
     );
 
-    const targetEnv: NodeJS.ProcessEnv = {
+    const targetEnv: Record<string, string | undefined> = {
       EXISTING_KEY: "already-set",
     };
 
@@ -54,7 +54,7 @@ describe("loadEnvFiles", () => {
 
   it("succeeds silently when neither .env.local nor .env exists", () => {
     const dir = makeTempDir();
-    const targetEnv: NodeJS.ProcessEnv = {};
+    const targetEnv: Record<string, string | undefined> = {};
     expect(loadEnvFiles(dir, targetEnv)).toEqual([]);
   });
 });
