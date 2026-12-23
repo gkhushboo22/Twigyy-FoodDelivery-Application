@@ -1,3 +1,7 @@
+import { loadEnvFiles } from "@/config/loadEnv";
+
+loadEnvFiles();
+
 import { disconnectFromDatabase } from "@/db/client";
 import { seedDatabase } from "@/db/seed";
 
