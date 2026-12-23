@@ -40,11 +40,25 @@ export async function addToCart(
 
   const currentRestaurantId = existingCart?.restaurantId ?? null;
   const currentItems = existingCart ? [...existingCart.items] : [];
+  const existingExclusions = existingCart?.excludeAllergens ?? [];
   const nextExclusions = mergeAllergens(
-    existingCart?.excludeAllergens ?? [],
+    existingExclusions,
     input.excludeAllergens ?? [],
   );
   const blockedAllergens = mergeAllergens(profile.allergens, nextExclusions);
+
+  // Persist newly added exclusions immediately so even a rejected dish add never drops them.
+  const hasNewExclusions =
+    nextExclusions.length !== existingExclusions.length ||
+    nextExclusions.some((term) => !existingExclusions.includes(term));
+  if (hasNewExclusions) {
+    await saveCart({
+      userId,
+      restaurantId: currentRestaurantId,
+      excludeAllergens: nextExclusions,
+      items: currentItems,
+    });
+  }
 
   let nextRestaurantId = currentRestaurantId;
   let nextItems = currentItems.map((item) => ({

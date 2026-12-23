@@ -44,6 +44,7 @@ export async function clearCart(
     {
       $set: {
         restaurantId: null,
+        excludeAllergens: [],
         items: [],
       },
     },

@@ -231,6 +231,49 @@ describe("Twiggy Genie Phase 1 backend integration", () => {
     expect(updated.excludeAllergens).toContain("peanut");
   });
 
+  it("persists new excludeAllergens even when addToCart fails and clears them after order placement", async () => {
+    const user = await signup({
+      email: "sticky-allergen@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+
+    // Adding D0010 (peanut) with excludeAllergens: ["groundnut"] fails...
+    await expect(
+      addToCart(
+        user.userId,
+        {
+          dishId: "D0010",
+          quantity: 1,
+          mode: "add",
+          excludeAllergens: ["groundnut"],
+        },
+        OPEN_DAY_IST,
+      ),
+    ).rejects.toMatchObject({ code: "ALLERGEN_BLOCKED" });
+
+    // ...yet the exclusion was still saved on the cart.
+    const afterReject = await viewCart(user.userId, OPEN_DAY_IST);
+    expect(afterReject.items).toEqual([]);
+    expect(afterReject.excludeAllergens).toEqual(["peanut"]);
+
+    // Subsequent add without repeating excludeAllergens is still blocked.
+    await expect(
+      addToCart(user.userId, { dishId: "D0010", quantity: 1, mode: "add" }, OPEN_DAY_IST),
+    ).rejects.toMatchObject({ code: "ALLERGEN_BLOCKED" });
+
+    // Add a safe dish, preview, and place the order -> excludeAllergens cleared.
+    await addToCart(user.userId, { dishId: "D0001", quantity: 1, mode: "add" }, OPEN_DAY_IST);
+    const preview = await previewOrder(user.userId, OPEN_DAY_IST);
+    await placeOrder(user.userId, { confirmationId: preview.confirmationId }, OPEN_DAY_IST);
+
+    const afterOrder = await viewCart(user.userId, OPEN_DAY_IST);
+    expect(afterOrder.items).toEqual([]);
+    expect(afterOrder.restaurantId).toBeNull();
+    expect(afterOrder.excludeAllergens).toEqual([]);
+  });
+
   it("re-checks newly added profile allergy at both preview and placeOrder", async () => {
     const user = await signup({
       email: "allergy-change@test.local",
