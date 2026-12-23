@@ -75,17 +75,23 @@ export async function searchRestaurants(
 
   const restaurantIds = openRestaurants.map((r) => r._id);
 
-  // Query 2: dishes for those open restaurants.
-  const nameRegex = filters.query
+  // Query 2: dishes for those open restaurants (match restaurant name OR dish name).
+  const queryRegex = filters.query
     ? new RegExp(escapeRegex(filters.query), "i")
     : undefined;
+  const nameMatchedRestaurantIds = queryRegex
+    ? openRestaurants
+        .filter((restaurant) => queryRegex.test(restaurant.name))
+        .map((restaurant) => restaurant._id)
+    : [];
 
   const rawDishes = await findDishesByRestaurantIds(restaurantIds, {
     maxPrice: filters.maxPrice,
     minSpice: filters.minSpice,
     maxSpice: filters.maxSpice,
     vegOnly: filters.vegOnly,
-    nameRegex,
+    nameRegex: queryRegex,
+    unfilteredRestaurantIds: nameMatchedRestaurantIds,
   });
 
   const dishesByRestaurant = new Map<string, ReturnType<typeof toPublicDish>[]>();

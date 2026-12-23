@@ -110,6 +110,40 @@ describe("Twiggy Genie Phase 1 backend integration", () => {
     }
   });
 
+  it("matches restaurant names as well as dish names in searchRestaurants", async () => {
+    const user = await signup({
+      email: "rest-name@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: ["peanut"],
+    });
+
+    const restFindSpy = vi.spyOn(RestaurantModel, "find");
+    const dishFindSpy = vi.spyOn(DishModel, "find");
+
+    // R001 is "Chaat Hub 1" in Bengaluru; none of its dishes are named "Chaat Hub 1".
+    const byName = await searchRestaurants(
+      user.userId,
+      { query: "chaat hub 1" },
+      OPEN_DAY_IST,
+    );
+
+    expect(restFindSpy).toHaveBeenCalledTimes(1);
+    expect(dishFindSpy).toHaveBeenCalledTimes(1);
+    restFindSpy.mockRestore();
+    dishFindSpy.mockRestore();
+
+    expect(byName.some((r) => r.id === "R001")).toBe(true);
+    const r001 = byName.find((r) => r.id === "R001")!;
+    expect(r001.dishes.length).toBeGreaterThan(0);
+    expect(r001.dishes.length).toBeLessThanOrEqual(3);
+    for (const dish of r001.dishes) {
+      expect(dish.vegType).toBe("veg");
+      expect(dish.allergens).not.toContain("peanut");
+    }
+  });
+
   it("enforces diet, allergen, closed restaurant, overnight hours, and cart safety", async () => {
     const jain = await signup({
       email: "jain@test.local",

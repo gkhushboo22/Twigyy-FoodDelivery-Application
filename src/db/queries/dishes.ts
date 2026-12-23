@@ -40,15 +40,14 @@ export async function findDishesByRestaurantIds(
     maxSpice?: number;
     vegOnly?: boolean;
     nameRegex?: RegExp;
+    unfilteredRestaurantIds?: readonly string[];
   },
 ): Promise<DishDoc[]> {
   if (restaurantIds.length === 0) {
     return [];
   }
 
-  const filter: Record<string, unknown> = {
-    restaurantId: { $in: [...restaurantIds] },
-  };
+  const filter: Record<string, unknown> = {};
   if (options?.maxPrice !== undefined) {
     filter.price = { $lte: options.maxPrice };
   }
@@ -65,8 +64,21 @@ export async function findDishesByRestaurantIds(
   if (options?.vegOnly) {
     filter.vegType = "veg";
   }
-  if (options?.nameRegex) {
-    filter.name = options.nameRegex;
+
+  if (options?.nameRegex && options.unfilteredRestaurantIds?.length) {
+    const matchedSet = new Set(options.unfilteredRestaurantIds);
+    const otherIds = restaurantIds.filter((id) => !matchedSet.has(id));
+    filter.$or = [
+      { restaurantId: { $in: [...matchedSet] } },
+      ...(otherIds.length > 0
+        ? [{ restaurantId: { $in: otherIds }, name: options.nameRegex }]
+        : []),
+    ];
+  } else {
+    filter.restaurantId = { $in: [...restaurantIds] };
+    if (options?.nameRegex) {
+      filter.name = options.nameRegex;
+    }
   }
 
   return DishModel.find(filter).sort({ rating: -1, price: 1 }).lean<DishDoc[]>();
