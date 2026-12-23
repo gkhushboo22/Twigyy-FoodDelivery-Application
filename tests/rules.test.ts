@@ -142,6 +142,92 @@ describe("diet and allergen safety rules (real dataset items)", () => {
       "ALLERGEN_BLOCKED",
     );
   });
+
+  it("splits on commas, 'and', and '&', and maps nut/dairy ingredients with name checks", () => {
+    const splitRules = buildAllergenRules([
+      "peanut, cashew and paneer & ghee",
+      "no almond and walnut",
+      "curd, cheese & butter allergy",
+    ]);
+    expect(splitRules.allergenTerms).toEqual(["dairy", "peanut", "tree_nut"]);
+    expect(splitRules.nameTerms).toEqual([
+      "almond",
+      "butter",
+      "cashew",
+      "cheese",
+      "curd",
+      "ghee",
+      "paneer",
+      "walnut",
+    ]);
+
+    // Round-tripping through normalizeAllergenList keeps both canonical allergen and name term.
+    expect(normalizeAllergenList(["cashews, paneer and butter & ghee"])).toEqual([
+      "butter",
+      "cashew",
+      "dairy",
+      "ghee",
+      "paneer",
+      "tree_nut",
+    ]);
+    expect(normalizeAllergenList(["almond, walnut and curd & cheese"])).toEqual([
+      "almond",
+      "cheese",
+      "curd",
+      "dairy",
+      "tree_nut",
+      "walnut",
+    ]);
+
+    // Blocks tree_nut dishes for cashew/almond/walnut and blocks dairy dishes for paneer/curd/cheese/butter/ghee.
+    const d0003 = getDish("D0003"); // tree_nut
+    for (const term of ["cashew", "almond", "walnut"]) {
+      expect(evaluateDishSafety(d0003, "veg", [term]).code).toBe("ALLERGEN_BLOCKED");
+    }
+
+    const dairyDish = dishesJson.find((d) => d.allergens.includes("dairy"));
+    expect(dairyDish).toBeDefined();
+    for (const term of ["paneer", "curd", "cheese", "butter", "ghee"]) {
+      expect(evaluateDishSafety(getDish(dairyDish!.id), "nonveg", [term]).code).toBe(
+        "ALLERGEN_BLOCKED",
+      );
+    }
+
+    // Name check catches these words even when dish.allergens is empty.
+    for (const [term, dishName] of [
+      ["cashew", "Kaju Cashew Curry"],
+      ["almond", "Badam Almond Shake"],
+      ["walnut", "Brownie with Walnut"],
+      ["paneer", "Shahi Paneer"],
+      ["curd", "Curd Rice"],
+      ["cheese", "Cheese Garlic Bread"],
+      ["butter", "Butter Naan"],
+      ["ghee", "Ghee Roast Dosa"],
+    ] as const) {
+      const syntheticDish: DishRecord = {
+        id: "D9999",
+        restaurantId: "R001",
+        name: dishName,
+        vegType: "veg",
+        jainFriendly: true,
+        spiceLevel: 1,
+        allergens: [],
+        price: 100,
+        prepMinutes: 10,
+        rating: 4,
+      };
+      expect(evaluateDishSafety(syntheticDish, "veg", [term]).code).toBe(
+        "ALLERGEN_BLOCKED",
+      );
+    }
+
+    // Real dataset check for paneer/butter dishes if present without dairy tag.
+    const paneerDish = dishesJson.find((d) => /paneer/i.test(d.name));
+    expect(paneerDish).toBeDefined();
+    expect(evaluateDishSafety(getDish(paneerDish!.id), "nonveg", ["paneer"]).code).toBe(
+      "ALLERGEN_BLOCKED",
+    );
+  });
 });
 
 describe("opening hours in Asia/Kolkata", () => {

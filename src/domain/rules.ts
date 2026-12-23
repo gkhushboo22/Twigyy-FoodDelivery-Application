@@ -40,10 +40,30 @@ const ALLERGEN_ALIASES: Record<string, readonly string[]> = {
   seafood: ["shellfish"],
 };
 
+const ALLERGEN_AND_NAME_ALIASES: Record<
+  string,
+  { allergens: readonly string[]; nameTerms: readonly string[] }
+> = {
+  seafood: { allergens: ["shellfish"], nameTerms: ["fish"] },
+  cashew: { allergens: ["tree_nut"], nameTerms: ["cashew"] },
+  cashews: { allergens: ["tree_nut"], nameTerms: ["cashew"] },
+  almond: { allergens: ["tree_nut"], nameTerms: ["almond"] },
+  almonds: { allergens: ["tree_nut"], nameTerms: ["almond"] },
+  walnut: { allergens: ["tree_nut"], nameTerms: ["walnut"] },
+  walnuts: { allergens: ["tree_nut"], nameTerms: ["walnut"] },
+  paneer: { allergens: ["dairy"], nameTerms: ["paneer"] },
+  curd: { allergens: ["dairy"], nameTerms: ["curd"] },
+  cheese: { allergens: ["dairy"], nameTerms: ["cheese"] },
+  butter: { allergens: ["dairy"], nameTerms: ["butter"] },
+  ghee: { allergens: ["dairy"], nameTerms: ["ghee"] },
+};
+
+const ALLERGEN_SPLIT_REGEX = /\s*(?:,|&|\band\b)\s*/i;
+
 export interface NormalizedAllergenRules {
   /** All canonical terms to compare against dish.allergens */
   allergenTerms: string[];
-  /** Non-standard terms (plus "fish" for "seafood") to also check in dish names */
+  /** Non-standard terms (plus specific ingredient words) to also check in dish names */
   nameTerms: string[];
 }
 
@@ -71,27 +91,35 @@ export function buildAllergenRules(rawAllergens: readonly string[]): NormalizedA
   const nameSet = new Set<string>();
 
   for (const raw of rawAllergens) {
-    const cleaned = normalizeAllergenTerm(raw);
-    if (!cleaned) continue;
+    const parts = raw.split(ALLERGEN_SPLIT_REGEX);
+    for (const part of parts) {
+      const cleaned = normalizeAllergenTerm(part);
+      if (!cleaned) continue;
 
-    if (cleaned === "seafood") {
-      allergenSet.add("shellfish");
-      nameSet.add("fish");
-      continue;
-    }
-
-    const mapped = ALLERGEN_ALIASES[cleaned];
-    if (mapped) {
-      for (const term of mapped) {
-        allergenSet.add(term);
+      const withName = ALLERGEN_AND_NAME_ALIASES[cleaned];
+      if (withName) {
+        for (const term of withName.allergens) {
+          allergenSet.add(term);
+        }
+        for (const nameTerm of withName.nameTerms) {
+          nameSet.add(nameTerm);
+        }
+        continue;
       }
-      continue;
-    }
 
-    // Never silently drop an unknown allergen.
-    allergenSet.add(cleaned);
-    if (!KNOWN_ALLERGEN_SET.has(cleaned)) {
-      nameSet.add(cleaned);
+      const mapped = ALLERGEN_ALIASES[cleaned];
+      if (mapped) {
+        for (const term of mapped) {
+          allergenSet.add(term);
+        }
+        continue;
+      }
+
+      // Never silently drop an unknown allergen.
+      allergenSet.add(cleaned);
+      if (!KNOWN_ALLERGEN_SET.has(cleaned)) {
+        nameSet.add(cleaned);
+      }
     }
   }
 
