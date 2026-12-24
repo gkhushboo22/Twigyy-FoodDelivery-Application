@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   getConversationForUser,
   getLatestConversationForUser,
+  listConversationsForUser,
 } from "@/agent/memory";
 import { runAgentTurn } from "@/agent/run";
 import {
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const conversation = conversationId
       ? await getConversationForUser(userId, conversationId)
       : await getLatestConversationForUser(userId);
+    const conversations = await listConversationsForUser(userId);
 
     return NextResponse.json({
       conversation: conversation
@@ -58,6 +60,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
             lastOrderId: conversation.lastOrderId,
           }
         : null,
+      conversations,
     });
   } catch (error: unknown) {
     return errorResponse(error);

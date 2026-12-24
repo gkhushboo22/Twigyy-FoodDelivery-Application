@@ -17,6 +17,10 @@ import {
   resolveModelCandidates,
   type ResolvedModelCandidate,
 } from "@/agent/model";
+import {
+  deleteConversationForUser,
+  listConversationsForUser,
+} from "@/agent/memory";
 import { runAgentTurn } from "@/agent/run";
 import {
   DELETE as mcpDelete,
@@ -528,5 +532,69 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
     });
     expect(confirmedCancel.reply.toLowerCase()).toContain("cancelled");
     expect((await OrderModel.findById(orderId).lean())?.cancelledAt).not.toBeNull();
+  });
+
+  it("lists and deletes conversation history strictly per user", async () => {
+    const userA = await signup({
+      email: "history-a@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const userB = await signup({
+      email: "history-b@test.local",
+      password: "password123",
+      city: "Mumbai",
+      diet: "veg",
+    });
+    const profileA = await getProfile(userA.userId);
+    const profileB = await getProfile(userB.userId);
+
+    const conv1 = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      userMessage: "first spicy lunch request",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.7",
+      now: new Date("2026-12-24T13:00:00+05:30"),
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("First reply")),
+    });
+    const conv2 = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      userMessage: "second dinner dosa request",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.7",
+      now: new Date("2026-12-24T13:05:00+05:30"),
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("Second reply")),
+    });
+    await runAgentTurn({
+      userId: userB.userId,
+      profile: profileB,
+      userMessage: "private user B chat",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.8",
+      now: new Date("2026-12-24T13:10:00+05:30"),
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("Private reply")),
+    });
+
+    const listA = await listConversationsForUser(userA.userId);
+    expect(listA.length).toBe(2);
+    expect(listA[0]?.id).toBe(conv2.conversationId);
+    expect(listA[0]?.title).toContain("second dinner dosa");
+    expect(listA[1]?.id).toBe(conv1.conversationId);
+
+    // User B cannot delete User A's chat.
+    await expect(
+      deleteConversationForUser(userB.userId, conv1.conversationId),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // User A can delete their own chat.
+    await deleteConversationForUser(userA.userId, conv1.conversationId);
+    const afterDelete = await listConversationsForUser(userA.userId);
+    expect(afterDelete.map((c) => c.id)).toEqual([conv2.conversationId]);
   });
 });

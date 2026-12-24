@@ -1,16 +1,26 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ToolTrace, type ToolTraceItem } from "@/components/ToolTrace";
 
 function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  const parts = text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return <strong key={idx}>{part.slice(2, -2)}</strong>;
     }
     if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
       return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[12px] text-neutral-800"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
     }
     return part;
   });
@@ -73,6 +83,12 @@ export function ChatMessages({
   profile: ChatProfileSummary | null;
   onPickPrompt: (prompt: string) => void;
 }) {
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, streaming]);
+
   if (messages.length === 0) {
     const starterPrompts = buildStarterPrompts(profile);
     return (
@@ -104,7 +120,7 @@ export function ChatMessages({
   }
 
   return (
-    <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
       {messages.map((message) => (
         <div
           key={message.id}
@@ -128,6 +144,7 @@ export function ChatMessages({
           </div>
         </div>
       ))}
+      <div ref={endRef} />
     </div>
   );
 }

@@ -6,13 +6,30 @@ import type {
 } from "@/db/models/conversation";
 import {
   createConversationDoc,
+  deleteConversationByIdAndUserId,
   findConversationByIdAndUserId,
   findLatestConversationByUserId,
+  listConversationsByUserId,
   updateConversationDoc,
 } from "@/db/queries/conversations";
 import { AppError } from "@/domain/errors";
 
 export const MAX_HISTORY_MESSAGES = 12;
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  messageCount: number;
+  updatedAt: string;
+  hasOrder: boolean;
+}
+
+function deriveConversationTitle(messages: readonly StoredChatMessage[]): string {
+  const firstUser = messages.find((m) => m.role === "user");
+  const raw = firstUser?.content.replaceAll(/\s+/g, " ").trim() ?? "";
+  if (!raw) return "New chat";
+  return raw.length > 48 ? `${raw.slice(0, 45).trimEnd()}...` : raw;
+}
 
 export interface ConversationState {
   id: string;
@@ -90,6 +107,30 @@ export async function getConversationForUser(
     throw new AppError("NOT_FOUND", "Conversation not found.");
   }
   return toState(doc);
+}
+
+export async function listConversationsForUser(
+  userId: string,
+  limit = 30,
+): Promise<ConversationSummary[]> {
+  const docs = await listConversationsByUserId(userId, limit);
+  return docs.map((doc) => ({
+    id: doc._id.toString(),
+    title: deriveConversationTitle(doc.messages),
+    messageCount: doc.messages.length,
+    updatedAt: doc.updatedAt.toISOString(),
+    hasOrder: Boolean(doc.lastOrderId),
+  }));
+}
+
+export async function deleteConversationForUser(
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  const deleted = await deleteConversationByIdAndUserId(conversationId, userId);
+  if (!deleted) {
+    throw new AppError("NOT_FOUND", "Conversation not found.");
+  }
 }
 
 export async function saveConversationTurn(params: {

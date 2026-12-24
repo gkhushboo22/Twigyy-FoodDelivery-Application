@@ -9,6 +9,10 @@ import {
   type ChatProfileSummary,
   type UiChatMessage,
 } from "@/components/ChatMessages";
+import {
+  ChatSidebar,
+  type ConversationListItem,
+} from "@/components/ChatSidebar";
 import { OrderStatusCard } from "@/components/OrderStatusCard";
 import type { ToolTraceItem } from "@/components/ToolTrace";
 
@@ -25,6 +29,9 @@ export default function ChatPage() {
   const [profile, setProfile] = useState<ChatProfileSummary | null>(null);
   const [showWelcome, setShowWelcome] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<ConversationListItem[]>([]);
+  const [showHistoryMobile, setShowHistoryMobile] = useState(false);
+  const [switchingChat, setSwitchingChat] = useState(false);
   const [messages, setMessages] = useState<UiChatMessage[]>([]);
   const [cart, setCart] = useState<CartPanelState | null>(null);
   const [chatExclusions, setChatExclusions] = useState<string[]>([]);
@@ -93,7 +100,11 @@ export default function ChatPage() {
               maxTotal: number | null;
               lastOrderId: string | null;
             } | null;
+            conversations?: ConversationListItem[];
           };
+          if (data.conversations) {
+            setConversations(data.conversations);
+          }
           if (data.conversation) {
             setConversationId(data.conversation.id);
             setChatExclusions(data.conversation.excludeAllergens);
@@ -218,6 +229,18 @@ export default function ChatPage() {
             if (event.maxTotal !== undefined) setMaxTotal(event.maxTotal);
             if (event.lastOrderId !== undefined) setLastOrderId(event.lastOrderId);
             void refreshCart();
+          } else if (event.type === "done") {
+            void fetch("/api/chat")
+              .then(async (res) => {
+                if (!res.ok) return;
+                const historyData = (await res.json()) as {
+                  conversations?: ConversationListItem[];
+                };
+                if (historyData.conversations) {
+                  setConversations(historyData.conversations);
+                }
+              })
+              .catch(() => {});
           } else if (event.type === "error") {
             const friendly =
               event.code === "RATE_LIMITED"
@@ -279,7 +302,78 @@ export default function ChatPage() {
     setMessages([]);
     setChatExclusions([]);
     setMaxTotal(null);
+    setLastOrderId(null);
+    setShowHistoryMobile(false);
     setError(null);
+  }
+
+  async function handleSelectConversation(id: string) {
+    if (sending || switchingChat) return;
+    setSwitchingChat(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/chat?conversationId=${encodeURIComponent(id)}`);
+      if (res.status === 401) {
+        setUnauthorized(true);
+        router.replace("/login");
+        return;
+      }
+      if (!res.ok) {
+        setError("Could not load that chat.");
+        return;
+      }
+      const data = (await res.json()) as {
+        conversation: {
+          id: string;
+          messages: StoredMsg[];
+          excludeAllergens: string[];
+          maxTotal: number | null;
+          lastOrderId: string | null;
+        } | null;
+        conversations?: ConversationListItem[];
+      };
+      if (data.conversations) {
+        setConversations(data.conversations);
+      }
+      if (data.conversation) {
+        setConversationId(data.conversation.id);
+        setChatExclusions(data.conversation.excludeAllergens);
+        setMaxTotal(data.conversation.maxTotal);
+        setLastOrderId(data.conversation.lastOrderId);
+        setMessages(
+          data.conversation.messages.map((m, idx) => ({
+            id: `${data.conversation!.id}-${idx}`,
+            role: m.role,
+            content: m.content,
+            toolCalls: m.toolCalls,
+          })),
+        );
+        setShowHistoryMobile(false);
+      }
+    } catch {
+      setError("Network error while loading chat.");
+    } finally {
+      setSwitchingChat(false);
+    }
+  }
+
+  async function handleDeleteConversation(id: string) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/chat/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setError("Could not delete that chat.");
+        return;
+      }
+      setConversations((prev) => prev.filter((item) => item.id !== id));
+      if (conversationId === id) {
+        handleNewChat();
+      }
+    } catch {
+      setError("Network error while deleting chat.");
+    }
   }
 
   async function handleLogout() {
@@ -322,8 +416,8 @@ export default function ChatPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6">
-      <header className="flex flex-col gap-2 border-b border-neutral-200 pb-3">
+    <main className="mx-auto flex min-h-screen max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:h-screen lg:overflow-hidden">
+      <header className="flex shrink-0 flex-col gap-2 border-b border-neutral-200 pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-xl font-semibold">Twiggy Genie</h1>
@@ -332,6 +426,13 @@ export default function ChatPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => setShowHistoryMobile((prev) => !prev)}
+              className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs hover:bg-neutral-100 md:hidden"
+            >
+              {showHistoryMobile ? "Hide history" : "History"}
+            </button>
             <button
               type="button"
               onClick={handleNewChat}
@@ -404,8 +505,25 @@ export default function ChatPage() {
         ) : null}
       </header>
 
-      <div className="grid flex-1 grid-cols-1 gap-4 lg:grid-cols-[1fr_320px]">
-        <section className="flex min-h-[65vh] flex-col rounded-xl border border-neutral-200 bg-neutral-50">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-[240px_1fr] lg:grid-cols-[240px_1fr_320px]">
+        <div
+          className={
+            showHistoryMobile
+              ? "min-h-0 block lg:h-full"
+              : "min-h-0 hidden md:block lg:h-full"
+          }
+        >
+          <ChatSidebar
+            conversations={conversations}
+            activeConversationId={conversationId}
+            busy={sending || switchingChat}
+            onSelect={(id) => void handleSelectConversation(id)}
+            onNewChat={handleNewChat}
+            onDelete={(id) => void handleDeleteConversation(id)}
+          />
+        </div>
+
+        <section className="flex min-h-[65vh] flex-col rounded-xl border border-neutral-200 bg-neutral-50 lg:h-full lg:min-h-0 lg:overflow-hidden">
           <ChatMessages
             messages={messages}
             streaming={sending}
@@ -421,7 +539,7 @@ export default function ChatPage() {
 
           <form
             onSubmit={handleSubmit}
-            className="flex gap-2 border-t border-neutral-200 bg-white p-3 rounded-b-xl"
+            className="flex shrink-0 gap-2 border-t border-neutral-200 bg-white p-3 rounded-b-xl"
           >
             <input
               type="text"
@@ -441,7 +559,7 @@ export default function ChatPage() {
           </form>
         </section>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex min-h-0 flex-col gap-4 md:col-span-2 lg:col-span-1 lg:h-full lg:overflow-y-auto lg:pr-0.5">
           <CartPanel
             cart={cart}
             chatExclusions={chatExclusions}

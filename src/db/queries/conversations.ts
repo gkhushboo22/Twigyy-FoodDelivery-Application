@@ -45,6 +45,47 @@ export async function findLatestConversationByUserId(
     .lean<ConversationDoc | null>();
 }
 
+export async function listConversationsByUserId(
+  userId: string,
+  limit = 30,
+): Promise<
+  Array<{
+    _id: mongoose.Types.ObjectId;
+    messages: StoredChatMessage[];
+    lastOrderId: string | null;
+    updatedAt: Date;
+  }>
+> {
+  return ConversationModel.find(
+    { userId },
+    { _id: 1, messages: 1, lastOrderId: 1, updatedAt: 1 },
+  )
+    .sort({ updatedAt: -1 })
+    .limit(limit)
+    .lean<
+      Array<{
+        _id: mongoose.Types.ObjectId;
+        messages: StoredChatMessage[];
+        lastOrderId: string | null;
+        updatedAt: Date;
+      }>
+    >();
+}
+
+export async function deleteConversationByIdAndUserId(
+  conversationId: string,
+  userId: string,
+): Promise<boolean> {
+  if (!mongoose.isValidObjectId(conversationId)) {
+    return false;
+  }
+  const deleted = await ConversationModel.findOneAndDelete({
+    _id: conversationId,
+    userId,
+  }).lean();
+  return deleted !== null;
+}
+
 export async function updateConversationDoc(params: {
   conversationId: string;
   userId: string;
