@@ -6,6 +6,7 @@ import {
   type PendingConfirmation,
 } from "@/agent/gate";
 import {
+  detectAmbiguousAllergySignal,
   evaluatePriceWarnings,
   mergeChatConstraints,
 } from "@/agent/intent";
@@ -168,6 +169,7 @@ export async function runAgentTurn(params: {
     { excludeAllergens: state.excludeAllergens, maxTotal: state.maxTotal },
     trimmedMessage,
   );
+  const ambiguousAllergySignal = detectAmbiguousAllergySignal(trimmedMessage);
 
   let pendingConfirmation = state.pendingConfirmation;
   let pendingCancelOrderId = state.pendingCancelOrderId;
@@ -580,6 +582,27 @@ export async function runAgentTurn(params: {
             options?: unknown,
           ) => {
             const safeInput: Record<string, unknown> = { ...(rawInput ?? {}) };
+
+            // Block adding anything when the user mentioned an allergy we could not identify.
+            if (toolName === "add_to_cart" && ambiguousAllergySignal) {
+              const trace: StoredToolTrace = {
+                toolName,
+                input: safeInput,
+                summary: "Blocked add_to_cart: ask which allergen to avoid first",
+                isError: true,
+              };
+              toolCalls.push(trace);
+              emit({ type: "tool", trace });
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: "The user mentioned an allergy/intolerance, but no specific allergen was recognized. Do NOT add anything to the cart yet. Ask the user which exact allergen or ingredient to avoid.",
+                  },
+                ],
+              };
+            }
 
             // Code-enforced cancel confirmation: intercept cancel_order on first request.
             if (toolName === "cancel_order") {

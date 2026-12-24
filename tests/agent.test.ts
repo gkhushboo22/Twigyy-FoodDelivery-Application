@@ -28,6 +28,7 @@ import {
   POST as mcpPost,
 } from "@/app/mcp/route";
 import { ApiTokenModel } from "@/db/models/apiToken";
+import { CartModel } from "@/db/models/cart";
 import { OrderModel } from "@/db/models/order";
 import { getProfile, signup } from "@/domain/auth";
 import {
@@ -596,5 +597,41 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
     await deleteConversationForUser(userA.userId, conv1.conversationId);
     const afterDelete = await listConversationsForUser(userA.userId);
     expect(afterDelete.map((c) => c.id)).toEqual([conv2.conversationId]);
+  });
+
+  it("blocks D0010 when user says 'I have a peanut allergy' even if model omits exclude_allergens", async () => {
+    const user = await signup({
+      email: "agent-peanut-phrase@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: [],
+    });
+    const profile = await getProfile(user.userId);
+
+    let step = 0;
+    const turn = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "I have a peanut allergy, get me lemon rice",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.9",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) {
+          // Model deliberately omits exclude_allergens and tries D0010 (Lemon Rice, peanut).
+          return toolCallResult("p1", "add_to_cart", { dish_id: "D0010" });
+        }
+        return textResult("Blocked due to peanut allergy.");
+      }),
+    });
+
+    expect(turn.excludeAllergens).toEqual(["peanut"]);
+    expect(
+      turn.toolCalls.some((t) => t.toolName === "add_to_cart" && t.isError),
+    ).toBe(true);
+    expect(await CartModel.findOne({ userId: user.userId }).lean()).toBeNull();
   });
 });

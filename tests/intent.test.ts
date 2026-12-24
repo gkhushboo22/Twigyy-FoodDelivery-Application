@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectAmbiguousAllergySignal,
   evaluatePriceWarnings,
   extractChatExclusions,
   extractMaxTotal,
@@ -31,6 +32,43 @@ describe("chat allergy and price limit extractor (pure)", () => {
     ]);
 
     expect(extractChatExclusions("no thanks, no rush, no problem")).toEqual([]);
+    expect(extractChatExclusions("I am vegetarian")).toEqual([]);
+  });
+
+  it("handles real-world English and Hinglish allergy phrasings accurately", () => {
+    expect(extractChatExclusions("I have a peanut allergy")).toEqual(["peanut"]);
+    expect(extractChatExclusions("I have a peanut allergy, get me lemon rice")).toEqual([
+      "peanut",
+    ]);
+    expect(extractChatExclusions("I have a nut allergy")).toEqual([
+      "peanut",
+      "tree_nut",
+    ]);
+    expect(extractChatExclusions("my son has a peanut allergy")).toEqual([
+      "peanut",
+    ]);
+    expect(extractChatExclusions("mujhe peanut se allergy hai")).toEqual([
+      "peanut",
+    ]);
+    expect(extractChatExclusions("I can't eat peanuts")).toEqual(["peanut"]);
+    expect(extractChatExclusions("I don't eat egg")).toEqual(["egg"]);
+    expect(extractChatExclusions("I'm lactose intolerant")).toEqual(["dairy"]);
+    expect(extractChatExclusions("nothing with peanuts")).toEqual(["peanut"]);
+    expect(extractChatExclusions("allergic to nuts so be careful")).toEqual([
+      "peanut",
+      "tree_nut",
+    ]);
+  });
+
+  it("flags an allergy signal with no recognized allergen so Genie asks first", () => {
+    expect(detectAmbiguousAllergySignal("I have an allergy, order lunch")).toBe(
+      true,
+    );
+    expect(detectAmbiguousAllergySignal("I am allergic to something")).toBe(
+      true,
+    );
+    expect(detectAmbiguousAllergySignal("I have a peanut allergy")).toBe(false);
+    expect(detectAmbiguousAllergySignal("I am vegetarian")).toBe(false);
   });
 
   it("extracts price limits without confusing delivery time or ratings", () => {
