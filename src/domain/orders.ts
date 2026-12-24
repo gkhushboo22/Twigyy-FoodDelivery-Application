@@ -212,14 +212,14 @@ export async function placeOrder(
             shouldMarkLargeOrderPrompted = true;
             throw new AppError(
               "LARGE_ORDER_NOT_ACKNOWLEDGED",
-              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit second confirmation. Ask the user again, then retry with acknowledgeLargeOrder: true.`,
+              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit second confirmation. Ask the user again, then retry with acknowledge_large_order: true.`,
               { total, threshold: LARGE_ORDER_THRESHOLD },
             );
           }
           if (!input.acknowledgeLargeOrder) {
             throw new AppError(
               "LARGE_ORDER_NOT_ACKNOWLEDGED",
-              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit acknowledgement (acknowledgeLargeOrder: true).`,
+              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit acknowledgement (acknowledge_large_order: true).`,
               { total, threshold: LARGE_ORDER_THRESHOLD },
             );
           }
