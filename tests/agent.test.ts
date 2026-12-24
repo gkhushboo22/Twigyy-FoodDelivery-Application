@@ -1,0 +1,411 @@
+import { MockLanguageModelV4 } from "ai/test";
+import type {
+  LanguageModelV4CallOptions,
+  LanguageModelV4GenerateResult,
+} from "@ai-sdk/provider";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  resolveModelCandidates,
+  type ResolvedModelCandidate,
+} from "@/agent/model";
+import { runAgentTurn } from "@/agent/run";
+import {
+  DELETE as mcpDelete,
+  GET as mcpGet,
+  POST as mcpPost,
+} from "@/app/mcp/route";
+import { ApiTokenModel } from "@/db/models/apiToken";
+import { OrderModel } from "@/db/models/order";
+import { getProfile, signup } from "@/domain/auth";
+import {
+  resetUserCollections,
+  startTestMongo,
+  stopTestMongo,
+} from "./helpers/mongo";
+
+const OPEN_DAY_IST = new Date("2026-06-15T19:00:00+05:30");
+
+function routeMcpFetch(
+  input: string | URL | Request,
+  init?: RequestInit,
+): Promise<Response> {
+  const req = input instanceof Request ? input : new Request(input, init);
+  const method = req.method.toUpperCase();
+  if (method === "GET") return mcpGet(req);
+  if (method === "POST") return mcpPost(req);
+  if (method === "DELETE") return mcpDelete(req);
+  return Promise.resolve(new Response(null, { status: 405 }));
+}
+
+function makeUsage(input = 10, output = 10) {
+  return {
+    inputTokens: {
+      total: input,
+      noCache: input,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
+    outputTokens: {
+      total: output,
+      text: output,
+      reasoning: 0,
+    },
+  };
+}
+
+function textResult(text: string): LanguageModelV4GenerateResult {
+  return {
+    content: [{ type: "text", text }],
+    finishReason: { unified: "stop", raw: "stop" },
+    usage: makeUsage(),
+    warnings: [],
+  };
+}
+
+function toolCallResult(
+  toolCallId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+): LanguageModelV4GenerateResult {
+  return {
+    content: [
+      {
+        type: "tool-call",
+        toolCallId,
+        toolName,
+        input: JSON.stringify(args),
+      },
+    ],
+    finishReason: { unified: "tool-calls", raw: "tool-calls" },
+    usage: makeUsage(),
+    warnings: [],
+  };
+}
+
+function fakeCandidate(
+  doGenerate: (
+    options: LanguageModelV4CallOptions,
+  ) => Promise<LanguageModelV4GenerateResult>,
+): ResolvedModelCandidate[] {
+  const model = new MockLanguageModelV4({
+    provider: "fake",
+    modelId: "fake-genie",
+    doGenerate,
+  });
+  return [{ provider: "gemini", modelId: "fake-genie", model }];
+}
+
+describe("resolveModelCandidates (standard multi-provider env keys)", () => {
+  it("supports any single provider key and auto-builds fallback chains", () => {
+    expect(
+      resolveModelCandidates({ GEMINI_API_KEY: "gem-test" }).map((c) => c.provider),
+    ).toEqual(["gemini"]);
+    expect(
+      resolveModelCandidates({ GROQ_API_KEY: "groq-test" }).map((c) => c.provider),
+    ).toEqual(["groq"]);
+    expect(
+      resolveModelCandidates({ OPENROUTER_API_KEY: "or-test" }).map(
+        (c) => c.provider,
+      ),
+    ).toEqual(["openrouter"]);
+    expect(
+      resolveModelCandidates({ MISTRAL_API_KEY: "mis-test" }).map(
+        (c) => c.provider,
+      ),
+    ).toEqual(["mistral"]);
+    expect(
+      resolveModelCandidates({
+        LLM_PROVIDER: "openai-compatible",
+        LLM_API_KEY: "uni-test",
+        LLM_BASE_URL: "https://example.com/v1",
+        LLM_MODEL: "custom-model",
+      }).map((c) => ({ p: c.provider, m: c.modelId })),
+    ).toEqual([{ p: "openai-compatible", m: "custom-model" }]);
+
+    expect(
+      resolveModelCandidates({
+        LLM_PROVIDER: "groq",
+        GROQ_API_KEY: "g1",
+        GEMINI_API_KEY: "gem1",
+      }).map((c) => c.provider),
+    ).toEqual(["groq", "gemini"]);
+
+    expect(() => resolveModelCandidates({})).toThrow(/No LLM API key/);
+  });
+});
+
+describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", () => {
+  beforeAll(async () => {
+    await startTestMongo();
+  });
+
+  beforeEach(async () => {
+    await resetUserCollections();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(OPEN_DAY_IST);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  afterAll(async () => {
+    await stopTestMongo();
+  });
+
+  it("hides place_order from the model, force-merges chat allergies, and revokes ephemeral MCP token", async () => {
+    const user = await signup({
+      email: "agent-allergy@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const profile = await getProfile(user.userId);
+
+    const seenToolNames: string[] = [];
+    let callStep = 0;
+
+    const candidates = fakeCandidate(async (options) => {
+      if (callStep === 0) {
+        const names = (options.tools ?? []).map((t) => t.name).sort();
+        seenToolNames.push(...names);
+        callStep += 1;
+        // Fake model maliciously/forgetfully omits exclude_allergens for D0010 (peanut)!
+        return toolCallResult("call-1", "add_to_cart", { dish_id: "D0010" });
+      }
+      callStep += 1;
+      return textResult("D0010 is blocked because you said no peanuts.");
+    });
+
+    const result = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "I want Lemon Rice, no peanuts please",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.1",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: candidates,
+    });
+
+    // place_order MUST NOT be exposed to the model.
+    expect(seenToolNames).not.toContain("place_order");
+    expect(seenToolNames).toContain("add_to_cart");
+    expect(seenToolNames).toContain("preview_order");
+
+    // Code force-merged ["peanut"], so D0010 was blocked even though the model omitted it.
+    expect(result.excludeAllergens).toEqual(["peanut"]);
+    expect(result.toolCalls[0]?.isError).toBe(true);
+    expect(result.toolCalls[0]?.summary).toContain("ALLERGEN_BLOCKED");
+    expect(result.toolCalls[0]?.input.exclude_allergens).toEqual(["peanut"]);
+
+    // Ephemeral MCP bearer token MUST be revoked immediately after the turn.
+    const tokens = await ApiTokenModel.find({ userId: user.userId }).lean();
+    expect(tokens.length).toBe(1);
+    expect(tokens[0]?.revokedAt).not.toBeNull();
+  });
+
+  it("blocks preview ready-state when total exceeds stated chat price limit and cancels confirmation on cart change", async () => {
+    const user = await signup({
+      email: "agent-price@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const profile = await getProfile(user.userId);
+
+    // D0001 costs ₹343 -> exceeds "under 300".
+    let step = 0;
+    const turn1 = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "order D0001 under 300",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.2",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) return toolCallResult("c1", "add_to_cart", { dish_id: "D0001" });
+        if (step === 2) return toolCallResult("c2", "preview_order", {});
+        return textResult("That total is ₹343, above your ₹300 limit.");
+      }),
+    });
+
+    expect(turn1.maxTotal).toBe(300);
+    expect(turn1.pendingConfirmation).toBeNull();
+    expect(turn1.toolCalls.some((t) => t.toolName === "preview_order" && t.isError)).toBe(true);
+
+    // Raising the limit allows preview -> pendingConfirmation, then "yes but..." cancels it.
+    let step2 = 0;
+    const turn2 = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: turn1.conversationId,
+      userMessage: "okay under 500 is fine, preview it",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.2",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step2 += 1;
+        if (step2 === 1) return toolCallResult("c3", "preview_order", {});
+        return textResult("Preview ready for ₹343. Say yes to confirm.");
+      }),
+    });
+    expect(turn2.pendingConfirmation).not.toBeNull();
+
+    // Non-yes ("yes but make it two") does NOT place an order and clears pendingConfirmation.
+    let step3 = 0;
+    const turn3 = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: turn1.conversationId,
+      userMessage: "yes but make it two",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.2",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step3 += 1;
+        if (step3 === 1) {
+          return toolCallResult("c4", "add_to_cart", {
+            dish_id: "D0001",
+            quantity: 2,
+            mode: "set",
+          });
+        }
+        return textResult("Updated to 2x Mysore Masala Dosa.");
+      }),
+    });
+    expect(turn3.pendingConfirmation).toBeNull();
+    expect(await OrderModel.countDocuments({ userId: user.userId })).toBe(0);
+  });
+
+  it("requires two clear yeses for >₹2,000 orders and isolates conversations across users", async () => {
+    const userA = await signup({
+      email: "agent-big-a@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const userB = await signup({
+      email: "agent-big-b@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const profileA = await getProfile(userA.userId);
+    const profileB = await getProfile(userB.userId);
+
+    // 7x D0001 = ₹2,401 > ₹2,000.
+    let step = 0;
+    const previewTurn = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      userMessage: "order 7 of D0001 and preview",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.3",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) {
+          return toolCallResult("b1", "add_to_cart", {
+            dish_id: "D0001",
+            quantity: 7,
+            mode: "set",
+          });
+        }
+        if (step === 2) return toolCallResult("b2", "preview_order", {});
+        return textResult("Preview ready for ₹2,401. Say yes to confirm.");
+      }),
+    });
+    expect(previewTurn.pendingConfirmation?.total).toBe(2401);
+
+    // User B cannot access User A's conversation.
+    await expect(
+      runAgentTurn({
+        userId: userB.userId,
+        profile: profileB,
+        conversationId: previewTurn.conversationId,
+        userMessage: "yes",
+        mcpUrl: "http://localhost:3000/mcp",
+        ip: "1.1.1.4",
+        now: OPEN_DAY_IST,
+        fetchFn: routeMcpFetch,
+        modelCandidates: fakeCandidate(async () => textResult("nope")),
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // First "yes" hits server's 2-step large-order gate and asks again (no order yet).
+    const firstYes = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      conversationId: previewTurn.conversationId,
+      userMessage: "yes",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.3",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("unused")),
+    });
+    expect(firstYes.pendingConfirmation?.largeOrderSecondPromptShown).toBe(true);
+    expect(firstYes.reply).toContain("₹2401");
+    expect(await OrderModel.countDocuments({ userId: userA.userId })).toBe(0);
+
+    // Second "yes" places the order via MCP in code.
+    const secondYes = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      conversationId: previewTurn.conversationId,
+      userMessage: "confirm",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.3",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("unused")),
+    });
+    expect(secondYes.lastOrderId).not.toBeNull();
+    expect(secondYes.pendingConfirmation).toBeNull();
+    expect(await OrderModel.countDocuments({ userId: userA.userId })).toBe(1);
+  });
+
+  it("revokes the ephemeral MCP token even when the LLM throws", async () => {
+    const user = await signup({
+      email: "agent-error@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const profile = await getProfile(user.userId);
+
+    await expect(
+      runAgentTurn({
+        userId: user.userId,
+        profile,
+        userMessage: "hello",
+        mcpUrl: "http://localhost:3000/mcp",
+        ip: "1.1.1.5",
+        now: OPEN_DAY_IST,
+        fetchFn: routeMcpFetch,
+        modelCandidates: fakeCandidate(async () => {
+          throw new Error("simulated boom");
+        }),
+      }),
+    ).rejects.toThrow("simulated boom");
+
+    const tokens = await ApiTokenModel.find({ userId: user.userId }).lean();
+    expect(tokens.length).toBe(1);
+    expect(tokens[0]?.revokedAt).not.toBeNull();
+  });
+});
