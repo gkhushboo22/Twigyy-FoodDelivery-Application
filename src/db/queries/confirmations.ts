@@ -18,8 +18,27 @@ export async function createConfirmation(data: {
     total: data.total,
     expiresAt: data.expiresAt,
     usedAt: null,
+    largeOrderPromptedAt: null,
   });
   return doc.toObject();
+}
+
+export async function markLargeOrderPrompted(
+  confirmationId: string,
+  userId: string,
+  now: Date,
+): Promise<ConfirmationDoc | null> {
+  return ConfirmationModel.findOneAndUpdate(
+    {
+      _id: confirmationId,
+      userId,
+      usedAt: null,
+      expiresAt: { $gt: now },
+      largeOrderPromptedAt: null,
+    },
+    { $set: { largeOrderPromptedAt: now } },
+    { returnDocument: "after" },
+  ).lean<ConfirmationDoc | null>();
 }
 
 export async function findConfirmationByIdAndUserId(

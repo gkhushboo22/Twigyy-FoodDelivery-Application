@@ -7,6 +7,7 @@ export interface ConfirmationDoc {
   total: number;
   expiresAt: Date;
   usedAt: Date | null;
+  largeOrderPromptedAt: Date | null;
 }
 
 const confirmationSchema = new Schema<ConfirmationDoc>(
@@ -17,6 +18,7 @@ const confirmationSchema = new Schema<ConfirmationDoc>(
     total: { type: Number, required: true, min: 1 },
     expiresAt: { type: Date, required: true },
     usedAt: { type: Date, default: null },
+    largeOrderPromptedAt: { type: Date, default: null },
   },
   { collection: "confirmations", versionKey: false, _id: false },
 );

@@ -346,7 +346,7 @@ describe("Twiggy Genie Phase 1 backend integration", () => {
 
     await expect(
       placeOrder(userA.userId, { confirmationId: "does-not-exist" }, OPEN_DAY_IST),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({ code: "CONFIRMATION_INVALID" });
 
     await addToCart(userA.userId, { dishId: "D0001", quantity: 1, mode: "add" }, OPEN_DAY_IST);
     const preview = await previewOrder(userA.userId, OPEN_DAY_IST);
@@ -354,7 +354,7 @@ describe("Twiggy Genie Phase 1 backend integration", () => {
     // Another user cannot use user A's confirmation.
     await expect(
       placeOrder(userB.userId, { confirmationId: preview.confirmationId }, OPEN_DAY_IST),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({ code: "CONFIRMATION_INVALID" });
 
     // Expired confirmation rejected.
     const sixMinutesLater = new Date(OPEN_DAY_IST.getTime() + 6 * 60_000);
@@ -406,11 +406,21 @@ describe("Twiggy Genie Phase 1 backend integration", () => {
     expect(preview.total).toBeGreaterThan(2000);
     expect(preview.requiresLargeOrderConfirmation).toBe(true);
 
+    // First call MUST reject even if acknowledgeLargeOrder: true is sent upfront.
+    await expect(
+      placeOrder(
+        user.userId,
+        { confirmationId: preview.confirmationId, acknowledgeLargeOrder: true },
+        OPEN_DAY_IST,
+      ),
+    ).rejects.toMatchObject({ code: "LARGE_ORDER_NOT_ACKNOWLEDGED" });
+
+    // Second call without acknowledgement still rejects.
     await expect(
       placeOrder(user.userId, { confirmationId: preview.confirmationId }, OPEN_DAY_IST),
     ).rejects.toMatchObject({ code: "LARGE_ORDER_NOT_ACKNOWLEDGED" });
 
-    // Confirmation was NOT consumed — retry with acknowledgement succeeds.
+    // Confirmation was NOT consumed — retry with acknowledgement succeeds on a later call.
     const order = await placeOrder(
       user.userId,
       { confirmationId: preview.confirmationId, acknowledgeLargeOrder: true },

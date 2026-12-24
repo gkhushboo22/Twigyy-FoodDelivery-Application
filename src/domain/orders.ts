@@ -3,6 +3,7 @@ import { clearCart, findCartByUserId } from "@/db/queries/carts";
 import {
   claimConfirmationAtomic,
   findConfirmationByIdAndUserId,
+  markLargeOrderPrompted,
 } from "@/db/queries/confirmations";
 import { findDishesByIds } from "@/db/queries/dishes";
 import {
@@ -73,6 +74,7 @@ export async function placeOrder(
 
   for (let attempt = 1; attempt <= MAX_TRANSACTION_RETRIES; attempt += 1) {
     const session = await mongoose.startSession();
+    let shouldMarkLargeOrderPrompted = false;
     try {
       let createdOrder: OrderView | null = null;
 
@@ -84,7 +86,10 @@ export async function placeOrder(
           session,
         );
         if (!confirmation) {
-          throw new AppError("NOT_FOUND", "Confirmation not found.");
+          throw new AppError(
+            "CONFIRMATION_INVALID",
+            "Confirmation is invalid or not found. Call preview_order again.",
+          );
         }
         if (confirmation.usedAt !== null) {
           throw new AppError(
@@ -199,13 +204,25 @@ export async function placeOrder(
           assertDishAllowed(dish, profile.diet, blockedAllergens);
         }
 
-        // 4. Large-order acknowledgement gate (do NOT consume confirmationId).
-        if (total > LARGE_ORDER_THRESHOLD && !input.acknowledgeLargeOrder) {
-          throw new AppError(
-            "LARGE_ORDER_NOT_ACKNOWLEDGED",
-            `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit acknowledgement (acknowledgeLargeOrder: true).`,
-            { total, threshold: LARGE_ORDER_THRESHOLD },
-          );
+        // 4. Two-step large-order acknowledgement gate (do NOT consume confirmationId).
+        // The first place_order call for a >2000 order must ALWAYS fail and prompt again,
+        // even if acknowledgeLargeOrder is true. Persist prompted state outside the rolled-back tx.
+        if (total > LARGE_ORDER_THRESHOLD) {
+          if (!confirmation.largeOrderPromptedAt) {
+            shouldMarkLargeOrderPrompted = true;
+            throw new AppError(
+              "LARGE_ORDER_NOT_ACKNOWLEDGED",
+              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit second confirmation. Ask the user again, then retry with acknowledgeLargeOrder: true.`,
+              { total, threshold: LARGE_ORDER_THRESHOLD },
+            );
+          }
+          if (!input.acknowledgeLargeOrder) {
+            throw new AppError(
+              "LARGE_ORDER_NOT_ACKNOWLEDGED",
+              `Orders over ₹${LARGE_ORDER_THRESHOLD} require explicit acknowledgement (acknowledgeLargeOrder: true).`,
+              { total, threshold: LARGE_ORDER_THRESHOLD },
+            );
+          }
         }
 
         // 5. Claim confirmation atomically, create order, empty cart.
@@ -256,6 +273,9 @@ export async function placeOrder(
 
       return createdOrder;
     } catch (error: unknown) {
+      if (shouldMarkLargeOrderPrompted) {
+        await markLargeOrderPrompted(input.confirmationId, userId, now);
+      }
       if (isAppError(error)) {
         throw error;
       }

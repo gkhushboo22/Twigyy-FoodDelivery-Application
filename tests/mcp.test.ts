@@ -269,6 +269,66 @@ describe("MCP server (/mcp) end-to-end with standard MCP client", () => {
       );
       expect(jainErr.code).toBe("DIET_BLOCKED");
 
+      // Null optional fields treated as "not provided" (including quantity & mode defaults)
+      const nullOptionalsSearch = (await peanutConn.client.callTool({
+        name: "search_restaurants",
+        arguments: {
+          query: null,
+          cuisine: null,
+          veg_only: null,
+          max_price: null,
+          min_rating: null,
+          max_eta_minutes: null,
+          min_spice: null,
+          max_spice: null,
+          exclude_allergens: null,
+        },
+      })) as {
+        isError?: boolean;
+        structuredContent: { restaurants: Array<{ id: string }> };
+      };
+      expect(nullOptionalsSearch.isError).toBeFalsy();
+      expect(nullOptionalsSearch.structuredContent.restaurants.length).toBeGreaterThan(0);
+
+      // Single string exclude_allergens works identically to an array
+      const singleStringAllergenSearch = (await jainConn.client.callTool({
+        name: "search_restaurants",
+        arguments: { query: "Lemon Rice", exclude_allergens: "peanut" },
+      })) as { isError?: boolean; structuredContent: { restaurants: unknown[] } };
+      expect(singleStringAllergenSearch.isError).toBeFalsy();
+
+      const singleStringBlock = parseErrorText(
+        (await jainConn.client.callTool({
+          name: "add_to_cart",
+          arguments: { dish_id: "D0010", exclude_allergens: "peanut" },
+        })) as never,
+      );
+      expect(singleStringBlock.code).toBe("ALLERGEN_BLOCKED");
+
+      // Null quantity/mode/replace_cart/exclude_allergens use defaults (quantity=1, mode="add")
+      const nullCartAdd = (await peanutConn.client.callTool({
+        name: "add_to_cart",
+        arguments: {
+          dish_id: "D0001",
+          quantity: null,
+          mode: null,
+          replace_cart: null,
+          exclude_allergens: null,
+        },
+      })) as {
+        isError?: boolean;
+        structuredContent: { items: Array<{ dish_id: string; quantity: number }> };
+      };
+      expect(nullCartAdd.isError).toBeFalsy();
+      expect(nullCartAdd.structuredContent.items[0]?.dish_id).toBe("D0001");
+      expect(nullCartAdd.structuredContent.items[0]?.quantity).toBe(1);
+
+      // Clear cart before continuing
+      await peanutConn.client.callTool({
+        name: "add_to_cart",
+        arguments: { dish_id: "D0001", mode: "remove" },
+      });
+
       // Forgiving format: dish_id only (defaults quantity=1, mode="add")
       const singleAdd = (await peanutConn.client.callTool({
         name: "add_to_cart",
@@ -352,15 +412,18 @@ describe("MCP server (/mcp) end-to-end with standard MCP client", () => {
     const connA = await connectMcpClient(tokenA);
     const connB = await connectMcpClient(tokenB);
     try {
-      // Made-up confirmation fails
-      expect(
-        parseErrorText(
-          (await connA.client.callTool({
-            name: "place_order",
-            arguments: { confirmation_id: "fake-confirmation" },
-          })) as never,
-        ).code,
-      ).toBe("NOT_FOUND");
+      // Made-up confirmation fails with CONFIRMATION_INVALID and preview_order guidance
+      const fakeConfErr = parseErrorText(
+        (await connA.client.callTool({
+          name: "place_order",
+          arguments: {
+            confirmation_id: "fake-confirmation",
+            acknowledge_large_order: null,
+          },
+        })) as never,
+      );
+      expect(fakeConfErr.code).toBe("CONFIRMATION_INVALID");
+      expect(fakeConfErr.next_step).toContain("preview_order");
 
       // Search -> add -> preview -> change cart -> CART_CHANGED
       const found = (await connA.client.callTool({
@@ -427,6 +490,20 @@ describe("MCP server (/mcp) end-to-end with standard MCP client", () => {
       expect(previewBig.structuredContent.total).toBeGreaterThan(2000);
       expect(previewBig.structuredContent.requires_large_order_confirmation).toBe(true);
 
+      // First place_order on > ₹2,000 MUST fail even if acknowledge_large_order is true upfront
+      expect(
+        parseErrorText(
+          (await connA.client.callTool({
+            name: "place_order",
+            arguments: {
+              confirmation_id: previewBig.structuredContent.confirmation_id,
+              acknowledge_large_order: true,
+            },
+          })) as never,
+        ).code,
+      ).toBe("LARGE_ORDER_NOT_ACKNOWLEDGED");
+
+      // Second call WITHOUT flag still fails
       expect(
         parseErrorText(
           (await connA.client.callTool({
@@ -436,6 +513,7 @@ describe("MCP server (/mcp) end-to-end with standard MCP client", () => {
         ).code,
       ).toBe("LARGE_ORDER_NOT_ACKNOWLEDGED");
 
+      // Later call WITH acknowledge_large_order: true succeeds
       const placed = (await connA.client.callTool({
         name: "place_order",
         arguments: {
@@ -480,11 +558,12 @@ describe("MCP server (/mcp) end-to-end with standard MCP client", () => {
         ).code,
       ).toBe("NOT_FOUND");
 
-      // User A tracks then cancels
+      // User A tracks (including null order_id -> latest) then cancels
       const tracked = (await connA.client.callTool({
         name: "track_order",
-        arguments: { order_id: placed.structuredContent.id },
-      })) as { structuredContent: { status: string } };
+        arguments: { order_id: null },
+      })) as { structuredContent: { id: string; status: string } };
+      expect(tracked.structuredContent.id).toBe(placed.structuredContent.id);
       expect(tracked.structuredContent.status).toBe("PLACED");
 
       const cancelled = (await connA.client.callTool({

@@ -13,7 +13,12 @@ import {
   type RestaurantSearchResult,
 } from "@/domain/types";
 
+function nullToUndefined(value: unknown): unknown {
+  return value === null ? undefined : value;
+}
+
 function parseNumericString(value: unknown): unknown {
+  if (value === null) return undefined;
   if (typeof value === "string") {
     const trimmed = value.trim();
     if (trimmed !== "" && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
@@ -24,10 +29,20 @@ function parseNumericString(value: unknown): unknown {
 }
 
 function parseBooleanString(value: unknown): unknown {
+  if (value === null) return undefined;
   if (typeof value === "string") {
     const trimmed = value.trim().toLowerCase();
     if (trimmed === "true") return true;
     if (trimmed === "false") return false;
+  }
+  return value;
+}
+
+function normalizeExcludeAllergens(value: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed === "" ? undefined : [trimmed];
   }
   return value;
 }
@@ -77,49 +92,54 @@ const confirmationIdSchema = z.preprocess(
     ),
 );
 
-const excludeAllergensInputSchema = z
-  .array(z.string().trim().min(1).max(40))
-  .max(30)
-  .describe(
-    'Extra allergens or ingredients to exclude in addition to the user profile (only adds restrictions; never removes profile restrictions). Accepts aliases like "peanuts", "groundnut", "nut-free", "dairy-free", "paneer", "cashew", "seafood", or unknown words like "mustard". Example: ["peanut", "dairy"].',
-  );
+const excludeAllergensInputSchema = z.preprocess(
+  normalizeExcludeAllergens,
+  z
+    .array(z.string().trim().min(1).max(40))
+    .max(30)
+    .optional(),
+).describe(
+  'Extra allergens or ingredients to exclude in addition to the user profile (only adds restrictions; never removes profile restrictions). Accepts a single string (e.g. "peanut") or an array (e.g. ["peanut", "dairy"]). Accepts aliases like "peanuts", "groundnut", "nut-free", "dairy-free", "paneer", "cashew", "seafood", or unknown words like "mustard".',
+);
+
+function optionalString(max: number, description: string) {
+  return z
+    .preprocess(nullToUndefined, z.string().trim().max(max).optional())
+    .describe(description);
+}
 
 function optionalInt(min: number, max: number, description: string) {
   return z
-    .preprocess(parseNumericString, z.number().int().min(min).max(max))
-    .optional()
+    .preprocess(parseNumericString, z.number().int().min(min).max(max).optional())
     .describe(description);
 }
 
 function optionalNumber(min: number, max: number, description: string) {
   return z
-    .preprocess(parseNumericString, z.number().finite().min(min).max(max))
-    .optional()
+    .preprocess(
+      parseNumericString,
+      z.number().finite().min(min).max(max).optional(),
+    )
     .describe(description);
 }
 
 function optionalBool(description: string) {
   return z
-    .preprocess(parseBooleanString, z.boolean())
-    .optional()
+    .preprocess(parseBooleanString, z.boolean().optional())
     .describe(description);
 }
 
 // ---------- Tool Input Schemas (z.object ignores harmless unknown extra fields) ----------
 
 export const searchRestaurantsInputSchema = z.object({
-  query: z
-    .string()
-    .trim()
-    .max(100)
-    .optional()
-    .describe('Dish or restaurant name search text. Example: "spicy dosa" or "Chaat Hub 1".'),
-  cuisine: z
-    .string()
-    .trim()
-    .max(60)
-    .optional()
-    .describe('Cuisine filter (case-insensitive substring). Example: "South Indian".'),
+  query: optionalString(
+    100,
+    'Dish or restaurant name search text. Example: "spicy dosa" or "Chaat Hub 1".',
+  ),
+  cuisine: optionalString(
+    60,
+    'Cuisine filter (case-insensitive substring). Example: "South Indian".',
+  ),
   veg_only: optionalBool('If true, return only vegetarian dishes. Example: true.'),
   max_price: optionalInt(
     1,
@@ -146,7 +166,7 @@ export const searchRestaurantsInputSchema = z.object({
     5,
     'Maximum spice level from 0 (none) to 5 (very spicy). Example: 2.',
   ),
-  exclude_allergens: excludeAllergensInputSchema.optional(),
+  exclude_allergens: excludeAllergensInputSchema,
 });
 
 export const getMenuInputSchema = z.object({
@@ -157,7 +177,8 @@ export const addToCartInputSchema = z.object({
   dish_id: dishIdSchema,
   quantity: z
     .preprocess(
-      (value) => (value === undefined ? 1 : parseNumericString(value)),
+      (value) =>
+        value === undefined || value === null ? 1 : parseNumericString(value),
       z.number().int().min(0).max(50),
     )
     .default(1)
@@ -166,8 +187,10 @@ export const addToCartInputSchema = z.object({
     ),
   mode: z
     .preprocess(
-      (value) =>
-        typeof value === "string" ? value.trim().toLowerCase() : value,
+      (value) => {
+        if (value === undefined || value === null) return "add";
+        return typeof value === "string" ? value.trim().toLowerCase() : value;
+      },
       z.enum(CART_MODES),
     )
     .default("add")
@@ -177,7 +200,7 @@ export const addToCartInputSchema = z.object({
   replace_cart: optionalBool(
     'Set true ONLY after asking the user to replace items from a different restaurant. Example: false.',
   ),
-  exclude_allergens: excludeAllergensInputSchema.optional(),
+  exclude_allergens: excludeAllergensInputSchema,
 });
 
 export const viewCartInputSchema = z.object({});
@@ -192,8 +215,14 @@ export const placeOrderInputSchema = z.object({
 });
 
 export const trackOrderInputSchema = z.object({
-  order_id: orderIdSchema
-    .optional()
+  order_id: z
+    .preprocess(
+      (value) => {
+        if (value === null || value === undefined) return undefined;
+        return typeof value === "string" ? value.trim() : value;
+      },
+      z.string().min(1).max(64).optional(),
+    )
     .describe(
       'Optional order ID. If omitted, returns the user\'s most recent order. Example: "67a1b2c3d4e5f60718293a4b".',
     ),

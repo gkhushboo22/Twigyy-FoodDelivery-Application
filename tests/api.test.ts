@@ -134,7 +134,7 @@ describe("REST API routes", () => {
       }
     }
 
-    // placeOrder without valid confirmation fails.
+    // placeOrder without valid confirmation fails with CONFIRMATION_INVALID (400).
     const badPlace = await placeOrderRoute(
       jsonRequest(
         "http://localhost:3000/api/orders",
@@ -143,7 +143,7 @@ describe("REST API routes", () => {
         authHeaders,
       ),
     );
-    expect(badPlace.status).toBe(404);
+    expect(badPlace.status).toBe(400);
 
     // Unknown track ID returns 404.
     const badTrack = await trackOrderRoute(

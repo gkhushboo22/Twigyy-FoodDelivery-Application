@@ -41,7 +41,9 @@ vi.mock("@/db/queries/confirmations", () => ({
       total: 343,
       expiresAt: new Date("2026-06-15T19:05:00+05:30"),
       usedAt: null,
+      largeOrderPromptedAt: null,
     }),
+  markLargeOrderPrompted: async () => null,
   claimConfirmationAtomic: async () =>
     trackSequential("claim", {
       _id: "conf-1",
@@ -157,6 +159,7 @@ describe("placeOrder transaction sequencing", () => {
           total: 343,
           expiresAt: new Date("2026-06-15T19:05:00+05:30"),
           usedAt: null,
+          largeOrderPromptedAt: null,
         } as Awaited<ReturnType<typeof findConfirmationByIdAndUserId>>),
     );
 
