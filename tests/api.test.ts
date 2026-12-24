@@ -10,6 +10,8 @@ import { POST as cartRoute } from "@/app/api/cart/route";
 import { POST as previewRoute } from "@/app/api/orders/preview/route";
 import { POST as placeOrderRoute } from "@/app/api/orders/route";
 import { GET as trackOrderRoute } from "@/app/api/orders/[id]/route";
+import { GET as orderEventsRoute } from "@/app/api/orders/[id]/events/route";
+import { POST as cancelOrderRoute } from "@/app/api/orders/[id]/cancel/route";
 import {
   resetUserCollections,
   startTestMongo,
@@ -173,5 +175,88 @@ describe("REST API routes", () => {
       jsonRequest("http://localhost:3000/api/orders/preview", "POST", undefined, authHeaders),
     );
     expect(emptyPreview.status).toBe(400);
+  });
+
+  it("streams live order status over SSE only to the owner and closes on CANCELLED", async () => {
+    const evalA = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "veg",
+        allergens: [],
+        city: "Bengaluru",
+      }),
+    );
+    const { token: tokenA } = (await evalA.json()) as { token: string };
+    const headersA = { authorization: `Bearer ${tokenA}` };
+
+    const evalB = await evalTokenRoute(
+      jsonRequest("http://localhost:3000/api/eval/token", "POST", {
+        diet: "veg",
+        allergens: [],
+        city: "Bengaluru",
+      }),
+    );
+    const { token: tokenB } = (await evalB.json()) as { token: string };
+    const headersB = { authorization: `Bearer ${tokenB}` };
+
+    // Add D0001 -> preview -> place -> cancel (so SSE closes immediately).
+    await cartRoute(
+      jsonRequest(
+        "http://localhost:3000/api/cart",
+        "POST",
+        { dishId: "D0001", quantity: 1, mode: "add" },
+        headersA,
+      ),
+    );
+    const previewRes = await previewRoute(
+      jsonRequest("http://localhost:3000/api/orders/preview", "POST", undefined, headersA),
+    );
+    const preview = (await previewRes.json()) as { confirmationId: string };
+    const placeRes = await placeOrderRoute(
+      jsonRequest(
+        "http://localhost:3000/api/orders",
+        "POST",
+        { confirmationId: preview.confirmationId },
+        headersA,
+      ),
+    );
+    const placed = (await placeRes.json()) as { id: string };
+
+    // Unauthenticated -> 401.
+    const unauth = await orderEventsRoute(
+      new NextRequest(`http://localhost:3000/api/orders/${placed.id}/events`),
+      { params: Promise.resolve({ id: placed.id }) },
+    );
+    expect(unauth.status).toBe(401);
+
+    // User B -> 404 NOT_FOUND.
+    const otherUser = await orderEventsRoute(
+      new NextRequest(`http://localhost:3000/api/orders/${placed.id}/events`, {
+        headers: headersB,
+      }),
+      { params: Promise.resolve({ id: placed.id }) },
+    );
+    expect(otherUser.status).toBe(404);
+
+    // Cancel so stream emits terminal status and closes cleanly.
+    const cancelRes = await cancelOrderRoute(
+      new NextRequest(`http://localhost:3000/api/orders/${placed.id}/cancel`, {
+        method: "POST",
+        headers: headersA,
+      }),
+      { params: Promise.resolve({ id: placed.id }) },
+    );
+    expect(cancelRes.status).toBe(200);
+
+    const sseRes = await orderEventsRoute(
+      new NextRequest(`http://localhost:3000/api/orders/${placed.id}/events`, {
+        headers: headersA,
+      }),
+      { params: Promise.resolve({ id: placed.id }) },
+    );
+    expect(sseRes.status).toBe(200);
+    expect(sseRes.headers.get("content-type")).toContain("text/event-stream");
+    const streamText = await sseRes.text();
+    expect(streamText).toContain("event: status");
+    expect(streamText).toContain('"status":"CANCELLED"');
   });
 });

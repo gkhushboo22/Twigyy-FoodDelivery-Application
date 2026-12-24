@@ -45,51 +45,106 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
   const [order, setOrder] = useState<OrderState | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [error, setError] = useState<string | null>(null);
+  const [liveConnected, setLiveConnected] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     let active = true;
-    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let terminal = false;
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let clockTimer: ReturnType<typeof setInterval> | null = null;
 
-    function stopTimers() {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
+    function closeSource() {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
       }
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    }
+
+    function stopAll() {
+      closeSource();
       if (clockTimer) {
         clearInterval(clockTimer);
         clockTimer = null;
       }
-    }
-
-    async function fetchStatus() {
-      try {
-        const res = await fetch(`/api/orders/${orderId}`);
-        if (!res.ok || !active) return;
-        const data = (await res.json()) as OrderState;
-        setOrder(data);
-        setNowMs(Date.now());
-        if (data.status === "DELIVERED" || data.status === "CANCELLED") {
-          stopTimers();
-        }
-      } catch {
-        if (active) setError("Could not refresh order status.");
+      if (active) {
+        setLiveConnected(false);
       }
     }
 
-    void fetchStatus();
-    pollTimer = setInterval(() => {
-      void fetchStatus();
-    }, 5_000);
+    function scheduleReconnect(delayMs: number) {
+      if (!active || terminal) return;
+      closeSource();
+      reconnectTimer = setTimeout(() => {
+        connect();
+      }, delayMs);
+    }
+
+    function connect() {
+      if (!active || terminal) return;
+      closeSource();
+
+      const es = new EventSource(`/api/orders/${encodeURIComponent(orderId)}/events`);
+      eventSource = es;
+
+      es.onopen = () => {
+        if (active) setLiveConnected(true);
+      };
+
+      es.addEventListener("status", (evt: Event) => {
+        if (!active) return;
+        try {
+          const data = JSON.parse((evt as MessageEvent<string>).data) as OrderState;
+          setOrder(data);
+          setNowMs(Date.now());
+          setError(null);
+          if (data.status === "DELIVERED" || data.status === "CANCELLED") {
+            terminal = true;
+            stopAll();
+          }
+        } catch {
+          setError("Could not parse order status update.");
+        }
+      });
+
+      es.addEventListener("reconnect", (evt: Event) => {
+        if (!active || terminal) return;
+        let retryMs = 1_000;
+        try {
+          const payload = JSON.parse((evt as MessageEvent<string>).data) as {
+            retryMs?: number;
+          };
+          if (typeof payload.retryMs === "number" && payload.retryMs >= 250) {
+            retryMs = payload.retryMs;
+          }
+        } catch {
+          // Use default retry delay.
+        }
+        setLiveConnected(false);
+        scheduleReconnect(retryMs);
+      });
+
+      es.onerror = () => {
+        if (!active || terminal) return;
+        setLiveConnected(false);
+        scheduleReconnect(3_000);
+      };
+    }
+
+    connect();
     clockTimer = setInterval(() => {
       setNowMs(Date.now());
     }, 1_000);
 
     return () => {
       active = false;
-      stopTimers();
+      stopAll();
     };
   }, [orderId]);
 
@@ -163,11 +218,19 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
       </div>
 
       {!isTerminal ? (
-        <p className="mt-2 rounded-md bg-neutral-50 px-2.5 py-1.5 text-[11px] text-neutral-600">
-          {formatDuration(elapsedMs)} elapsed
-          {nextStep
-            ? ` · ${nextStep.status.replaceAll("_", " ")} in ${formatDuration(nextInMs)}`
-            : ""}
+        <p className="mt-2 flex items-center justify-between gap-2 rounded-md bg-neutral-50 px-2.5 py-1.5 text-[11px] text-neutral-600">
+          <span>
+            {formatDuration(elapsedMs)} elapsed
+            {nextStep
+              ? ` · ${nextStep.status.replaceAll("_", " ")} in ${formatDuration(nextInMs)}`
+              : ""}
+          </span>
+          {liveConnected ? (
+            <span className="flex items-center gap-1 text-[10px] font-medium text-green-700">
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-green-600" />
+              Live
+            </span>
+          ) : null}
         </p>
       ) : null}
 
