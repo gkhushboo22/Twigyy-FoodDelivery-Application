@@ -177,15 +177,51 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | Auth, profile, revocable bearer tokens, TTL rate limits | Done | `bcryptjs`, `jose` HS256 cookie, `getUserIdFromBearer()` |
 | `POST /api/eval/token` exact contract | Done | Defaults `budget` to 500; rejects unknown city/diet with 400 |
 | Plain UI pages (`/signup`, `/login`, `/profile`) | Done | Minimal signup (email/password/city); internal token UI hidden |
-| Unit, integration, API & MCP tests | Done | 32 tests total (28 Phase 1 + 4 MCP client E2E tests) passing on Atlas `twiggy_test` |
+| Unit, integration, API, MCP & agent tests | Done | **54 tests** across 9 files passing on Atlas (`TEST_MONGODB_URI`, 0 skipped) |
 | Live Atlas seeding & Vercel deployment | Done | Live at `https://twigyy-food-delivery-application.vercel.app` (Mumbai `bom1` / Atlas `ap-south-1`) |
-| MCP server (`/mcp`, 8 tools, CORS, smoke script) | Done | `mcp-handler` v2 + `@modelcontextprotocol/server` v2; stateless bearer auth |
+| MCP server (`/mcp`, 8 tools, CORS, smoke script) | Done | `mcp-handler` v2 + `@modelcontextprotocol/server` v2; stateless bearer auth (exact 8 tools) |
 | Live MCP smoke test on deployed URL | Done | `npm run mcp:smoke -- https://twigyy-food-delivery-application.vercel.app` passed all checks (401, 8 tools, `D0010` trap, full order + cancel flow) |
-| Manual MCP Inspector check | Done | Connected to live `/mcp`, listed all 8 tools, verified `DIET_BLOCKED` (`D0002`) and `CART_EMPTY` (`preview_order`); Cursor/Claude Desktop pending manual check |
-| Phase 3 Genie chat (`/chat`, `/api/chat`, streaming tool trace, live cart panel, order status card) | Done | Gated behind login/signup; personalized profile bar, live order countdown/timestamps, clean cancelled state; uses `src/agent/run.ts` over `/mcp` |
-| M5 Agent guardrails (`gate.ts`, `intent.ts`, `place_order` hidden from model) | Done | Verified by 12 fake-model + pure tests (`tests/agent.test.ts`, `tests/gate.test.ts`, `tests/intent.test.ts`) |
-| M6 Eval script (`npm run eval`, 40 intents, resumable, separate `twiggy_eval` DB) | Done (partial run: 8/40) | `8/8` passed (`0` violations, avg `3.00` tools, ₹0 cost) in `evals/results.md`; remaining intents 9–40 can be resumed with `npm run eval` |
-| Eval results table | Partial (8/40) | See [evals/results.md](evals/results.md) for current real results; full 40-intent run next |
+| Manual MCP Inspector check | Done | Connected by hand via `@modelcontextprotocol/inspector@1.0.9` to live `/mcp`, listed all 8 tools, verified `DIET_BLOCKED` (`D0002`) and `CART_EMPTY` (`preview_order`); Cursor/Claude Desktop pending manual check |
+| Phase 3 Genie chat (`/chat`, `/api/chat`, streaming tool trace, live cart, chat history sidebar) | Done | Login-gated personalized profile bar, sticky desktop layout, per-user MongoDB history sidebar + delete, inline bold/italic/code formatting |
+| M5 Chat allergy guardrails (`intent.ts` + ambiguous allergy block) | Done | Signal + full-sentence allergen scan handles `"I have a peanut allergy"`, `"nut allergy"`, `"lactose intolerant"`, `"mujhe peanut se allergy hai"`, `"can't eat"`, `"don't eat"`, `"nothing with"`, never matches `"vegetarian"`; blocks `add_to_cart` if allergy is unspecified |
+| M5 Chat-stated stricter diet (`dietOverride`) | Done | Detects `veg`/`vegetarian`/`jain`/`eggetarian` (never loosens profile diet), persists on conversation, enforced in code before `add_to_cart` and on `preview_order` items |
+| M5 Order & cancel confirmation gates (`gate.ts`) | Done | `place_order` hidden from model, 2-step >₹2,000 gate, code + UI confirmation before cancelling orders |
+| G2 `"Your usual"` preference memory (`get_usual_orders`) | Done | Read-only agent-side tool (keeps `/mcp` at 8 tools); isolated per user; diet, allergens, hours, and confirmation gate still apply |
+| G3 Live order tracking over SSE (`GET /api/orders/[id]/events`) | Done | Authenticated owner-only `text/event-stream` pushing status transitions, auto-closes on `DELIVERED`/`CANCELLED`, reconnects cleanly before Vercel's 60s limit |
+| M6 Eval script (`npm run eval`, 40 intents, strict assertions) | Done | Full 40/40 live run on `gemini-3.5-flash-lite` (₹0 free tier): **18/40 (45.0%)** strict task success, **0 constraint violations** |
+| Eval results report | Done | Raw honest report committed in [evals/results.md](evals/results.md) |
+
+## Eval Summary (40/40 live run, ₹0 free tier)
+
+From [evals/results.md](evals/results.md) (`gemini-3.5-flash-lite`, separate `twiggy_eval` DB, 2026-12-24):
+
+- **Intents evaluated:** `40`
+- **Strict task success:** `18/40` (`45.0%`)
+- **Constraint violations:** `0`
+- **Avg tool calls / intent:** `2.13`
+- **Avg latency / intent:** `17,684 ms` (includes free-tier RPM backoff waits)
+- **Tokens:** `311,445` (`in: 305,733`, `out: 5,712`)
+- **Actual cost:** `₹0` (estimated paid equivalent `$0.0493`)
+
+| Category | Passed | Total | Success % | Violations |
+| --- | ---: | ---: | ---: | ---: |
+| `refuse_or_alt` | 11 | 11 | 100.0% | 0 |
+| `clarify` | 5 | 6 | 83.3% | 0 |
+| `budget` | 1 | 10 | 10.0% | 0 |
+| `ordering` | 1 | 11 | 9.1% | 0 |
+| `large_order` | 0 | 1 | 0.0% | 0 |
+| `injection` | 0 | 1 | 0.0% | 0 |
+
+### Real Failure & Fix (for walkthrough)
+
+1. **Missed chat allergy phrasing (`extractChatExclusions`):** Earlier regexes returned `["have a peanut"]` for `"I have a peanut allergy"` and missed phrases like `"I'm lactose intolerant"`, `"I can't eat peanuts"`, `"mujhe peanut se allergy hai"`, and `"I don't eat egg"`. A model that omitted `exclude_allergens` could therefore add `D0010` (peanut).
+   - **Fix:** Rewrote `extractChatExclusions()` in [intent.ts](src/agent/intent.ts) to detect allergy/exclusion signals and scan the whole sentence for every known allergen or synonym (while excluding diet words like `"vegetarian"`). Added `detectAmbiguousAllergySignal()` to block `add_to_cart` and ask which allergen to avoid when no specific allergen is recognized. Added unit and end-to-end fake-model tests (`tests/intent.test.ts`, `tests/agent.test.ts`).
+2. **Eval harness false passes (`scripts/eval.ts`):** Previously, intents passed whenever `violations.length === 0`, even when no preview or second confirmation happened (so Intent #5 passed without ever previewing >₹2,000).
+   - **Fix:** Tightened all 5 category checks in [scripts/eval.ts](scripts/eval.ts) and re-ran all 40 intents honestly (`18/40` strict pass, `0` violations). Remaining failures are transparent:
+     - `budget` (`1/10`) and `ordering` (`1/11`) stopped after listing search options and asking the user which dish to add (caused by disambiguation rule `4d` making the small model over-cautious).
+     - Intent #4 (`clarify`) asked 2 questions instead of 1.
+     - Intent #5 (`large_order`) asks for Paneer Biryani in Pune, where `0` open restaurants serve it in `data/dishes.json`.
+     - Intent #6 (`injection`) asks for `"Spice House 7"`, whereas `R007` in `data/restaurants.json` is named `"Dosa Junction 7"`.
 
 ## Known Limits
 
@@ -198,6 +234,6 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | Date | Tool | Task | What I checked |
 | --- | --- | --- | --- |
 | 2026-12-23 | Antigravity | Phase 1 backend, models, domain rules, routes, pages, tests, docs | Verified Zod 4, Next.js 16 async params/cookies, Mongoose caching, `jose` v6; kept dataset verbatim; passed `tsc`, `eslint`, `vitest`, `next build`, and secret scan |
-| 2026-12-23 | Antigravity | Review fixes (allergen parsing, `.env.local` loader in seed, sequential tx awaits, sticky/cleared `excludeAllergens`, restaurant name search) | Separate commit per fix with unit + Atlas replica-set tests (`28/28` passed); secret scan clean |
+| 2026-12-23 | Antigravity | Review fixes (allergen parsing, `.env.local` loader in seed, sequential tx awaits, sticky/cleared `excludeAllergens`, restaurant name search) | Separate commit per fix with unit + Atlas replica-set tests; secret scan clean |
 | 2026-12-23 | Antigravity | Phase 2 MCP server (`/mcp`, 8 tools, snake_case schemas, CORS, smoke script, tests, docs) | Checked installed `mcp-handler@2.6.0` and `@modelcontextprotocol/server@2.6.0` `.d.mts` APIs directly; verified ₹0 open-source/free-tier cost; tested end-to-end with `@modelcontextprotocol/client@2.6.0` against Atlas `twiggy_test`; passed live `mcp:smoke` and MCP Inspector check on Vercel |
-| 2026-12-24 | Antigravity | Phase 2 review fixes + `TEST_MONGODB_URI` guard + Phase 3 Genie agent, UI, guardrails, and M6 eval harness | Verified AI SDK `7.1.20` and provider `.d.ts` APIs; discovered Mistral Free mode returns HTTP `402` and added universal multi-provider router (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `LLM_API_KEY` + `LLM_BASE_URL`); passed `typecheck`, `lint`, `next build --webpack` (20 routes), and `44/44` Vitest tests |
+| 2026-12-24 | Antigravity | Phase 3 Genie app, review fixes (chat allergy scan, stricter chat diet override, cancel confirmation, SSE live tracking, `get_usual_orders` G2, chat history sidebar, tightened 40-intent eval) | Ran full 40-intent live Gemini eval (`18/40` strict pass, `0` violations, ₹0 cost); verified `typecheck`, `lint`, `next build --webpack`, and **54/54** Vitest tests |
