@@ -1,4 +1,6 @@
-import { generateText, stepCountIs, streamText, type ToolSet } from "ai";
+import { generateText, stepCountIs, streamText, tool, type ToolSet } from "ai";
+import { z } from "zod";
+import { getUserUsualOrders } from "@/agent/usual";
 import {
   classifyCancelConfirmationMessage,
   decideConfirmationAction,
@@ -887,7 +889,30 @@ export async function runAgentTurn(params: {
         };
       }
 
-      const toolsForModel = guardedTools as ToolSet;
+      const toolsForModel = {
+        ...(guardedTools as ToolSet),
+        // Read-only agent-side preference memory (G2); keeps /mcp at exactly 8 tools.
+        get_usual_orders: tool({
+          description:
+            "Read-only lookup of THIS user's past orders and most-ordered dishes so you can answer 'my usual' or 'reorder what I had last time'. Diet, allergens, opening hours, and confirmation checks still apply when ordering any past dish.",
+          inputSchema: z.object({}),
+          execute: async () => {
+            const usual = await getUserUsualOrders(params.userId, now);
+            const trace: StoredToolTrace = {
+              toolName: "get_usual_orders",
+              input: {},
+              summary:
+                usual.recent_orders.length > 0
+                  ? `Found ${usual.top_dishes.length} usual dish(es) from ${usual.recent_orders.length} past order(s)`
+                  : "No past orders found",
+              isError: false,
+            };
+            toolCalls.push(trace);
+            emit({ type: "tool", trace });
+            return usual;
+          },
+        }),
+      } as ToolSet;
 
       if (params.stream) {
         const { result: streamedText, candidate } = await runWithProviderFallback({

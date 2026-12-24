@@ -22,6 +22,7 @@ import {
   listConversationsForUser,
 } from "@/agent/memory";
 import { runAgentTurn } from "@/agent/run";
+import { getUserUsualOrders } from "@/agent/usual";
 import {
   DELETE as mcpDelete,
   GET as mcpGet,
@@ -761,5 +762,91 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
           t.summary.includes("DIET_BLOCKED"),
       ),
     ).toBe(true);
+  });
+
+  it("supports read-only 'your usual' lookup isolated per user with safety rules still enforced", async () => {
+    const userA = await signup({
+      email: "usual-a@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: [],
+    });
+    const userB = await signup({
+      email: "usual-b@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: [],
+    });
+    const profileA = await getProfile(userA.userId);
+    const profileB = await getProfile(userB.userId);
+
+    // User A places an order for D0001.
+    let step1 = 0;
+    const preview = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      userMessage: "order D0001 and preview",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.12",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step1 += 1;
+        if (step1 === 1) return toolCallResult("u1", "add_to_cart", { dish_id: "D0001" });
+        if (step1 === 2) return toolCallResult("u2", "preview_order", {});
+        return textResult("Preview ready.");
+      }),
+    });
+    await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      conversationId: preview.conversationId,
+      userMessage: "yes",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.12",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("unused")),
+    });
+
+    // User B sees zero past orders (strict user isolation).
+    const usualB = await getUserUsualOrders(userB.userId, OPEN_DAY_IST);
+    expect(usualB.recent_orders).toEqual([]);
+    expect(usualB.top_dishes).toEqual([]);
+
+    // User A asks for "my usual" with a stricter Jain diet today -> get_usual_orders
+    // returns D0001, then add_to_cart is STILL blocked (D0001 is not Jain-friendly)!
+    let step2 = 0;
+    const reorderTurn = await runAgentTurn({
+      userId: userA.userId,
+      profile: profileA,
+      userMessage: "get my usual, I'm eating jain today",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.12",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step2 += 1;
+        if (step2 === 1) return toolCallResult("u3", "get_usual_orders", {});
+        if (step2 === 2) return toolCallResult("u4", "add_to_cart", { dish_id: "D0001" });
+        return textResult("Your usual D0001 is not Jain-friendly.");
+      }),
+    });
+    expect(
+      reorderTurn.toolCalls.some(
+        (t) => t.toolName === "get_usual_orders" && !t.isError,
+      ),
+    ).toBe(true);
+    expect(
+      reorderTurn.toolCalls.some(
+        (t) =>
+          t.toolName === "add_to_cart" &&
+          t.isError &&
+          t.summary.includes("DIET_BLOCKED"),
+      ),
+    ).toBe(true);
+    expect(profileB.userId).not.toBe(profileA.userId);
   });
 });
