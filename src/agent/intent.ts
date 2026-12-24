@@ -1,4 +1,5 @@
 import { mergeAllergens, normalizeAllergenList } from "@/domain/rules";
+import type { Diet } from "@/domain/types";
 
 const NON_ALLERGEN_STOPWORDS = new Set([
   "i",
@@ -310,6 +311,54 @@ export function extractMaxTotal(message: string): number | null {
 export interface ChatConstraints {
   excludeAllergens: string[];
   maxTotal: number | null;
+}
+
+const DIET_STRICTNESS: Record<Diet, number> = {
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+export function stricterDiet(
+  base: Diet,
+  ...candidates: ReadonlyArray<Diet | null | undefined>
+): Diet {
+  let best = base;
+  for (const candidate of candidates) {
+    if (candidate && DIET_STRICTNESS[candidate] > DIET_STRICTNESS[best]) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+export function extractChatDiet(message: string): Diet | null {
+  const lower = message.toLowerCase();
+
+  // Check strictest first. Ignore explicit negations like "not jain" / "not veg".
+  if (
+    /\bjain\b/.test(lower) &&
+    !/\b(?:not|no)\s+jain\b/.test(lower)
+  ) {
+    return "jain";
+  }
+
+  // Strip "non-veg" / "non veg" / "nonveg" / "not veg" / "not vegetarian" before matching veg.
+  const withoutNonVeg = lower
+    .replaceAll(/\bnon[\s-]*veg(?:etarian)?\b/g, " ")
+    .replaceAll(/\bnot\s+(?:a\s+)?veg(?:etarian)?\b/g, " ")
+    .replaceAll(/\bno\s+veg\b/g, " ");
+
+  if (/\b(?:vegetarian|veg|shakahari|pure\s+veg)\b/.test(withoutNonVeg)) {
+    return "veg";
+  }
+
+  if (/\beggetarian\b/.test(lower) && !/\bnot\s+(?:an?\s+)?eggetarian\b/.test(lower)) {
+    return "eggetarian";
+  }
+
+  return null;
 }
 
 export function mergeChatConstraints(

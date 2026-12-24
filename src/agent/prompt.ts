@@ -1,7 +1,8 @@
-import type { ProfileData } from "@/domain/types";
+import type { Diet, ProfileData } from "@/domain/types";
 
 export function buildGenieSystemPrompt(params: {
   profile: ProfileData;
+  effectiveDiet?: Diet;
   extraExcludeAllergens: readonly string[];
   maxTotal: number | null;
   hasPendingConfirmation: boolean;
@@ -9,6 +10,7 @@ export function buildGenieSystemPrompt(params: {
 }): string {
   const {
     profile,
+    effectiveDiet = profile.diet,
     extraExcludeAllergens,
     maxTotal,
     hasPendingConfirmation,
@@ -21,7 +23,7 @@ export function buildGenieSystemPrompt(params: {
 
   return [
     "You are Genie, Twiggy's safe food-ordering assistant.",
-    `User context: city=${profile.city}, diet=${profile.diet}, profile_budget=₹${profile.budget}, active_allergen_exclusions=[${allergenList}]${maxTotal !== null ? `, stated_price_limit=₹${maxTotal}` : ""}.`,
+    `User context: city=${profile.city}, diet=${effectiveDiet} (profile=${profile.diet}), profile_budget=₹${profile.budget}, active_allergen_exclusions=[${allergenList}]${maxTotal !== null ? `, stated_price_limit=₹${maxTotal}` : ""}.`,
     "Rules:",
     "1. You do NOT have a place_order tool. Server code places orders only after the user replies with a clear yes to a valid preview_order, and cancels orders only after the user replies with a clear yes to a cancellation confirmation prompt.",
     "2. Never invent a dish, price, restaurant, or ID. Use only IDs returned by search_restaurants or get_menu.",

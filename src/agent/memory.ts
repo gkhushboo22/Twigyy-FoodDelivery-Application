@@ -13,6 +13,7 @@ import {
   updateConversationDoc,
 } from "@/db/queries/conversations";
 import { AppError } from "@/domain/errors";
+import type { Diet } from "@/domain/types";
 
 export const MAX_HISTORY_MESSAGES = 12;
 
@@ -40,6 +41,7 @@ export interface ConversationState {
   maxTotal: number | null;
   lastOrderId: string | null;
   pendingCancelOrderId: string | null;
+  dietOverride: Diet | null;
 }
 
 function toState(doc: ConversationDoc): ConversationState {
@@ -57,6 +59,7 @@ function toState(doc: ConversationDoc): ConversationState {
     maxTotal: doc.maxTotal ?? null,
     lastOrderId: doc.lastOrderId ?? null,
     pendingCancelOrderId: doc.pendingCancelOrderId ?? null,
+    dietOverride: doc.dietOverride ?? null,
   };
 }
 
@@ -143,6 +146,7 @@ export async function saveConversationTurn(params: {
   maxTotal: number | null;
   lastOrderId: string | null;
   pendingCancelOrderId?: string | null;
+  dietOverride?: Diet | null;
   now: Date;
 }): Promise<ConversationState> {
   const nextMessages: StoredChatMessage[] = [
@@ -172,6 +176,7 @@ export async function saveConversationTurn(params: {
     maxTotal: params.maxTotal,
     lastOrderId: params.lastOrderId,
     pendingCancelOrderId: params.pendingCancelOrderId ?? null,
+    dietOverride: params.dietOverride ?? null,
     now: params.now,
   });
 

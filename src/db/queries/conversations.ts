@@ -5,6 +5,7 @@ import {
   type StoredChatMessage,
 } from "@/db/models/conversation";
 import type { PendingConfirmation } from "@/agent/gate";
+import type { Diet } from "@/domain/types";
 
 export async function createConversationDoc(
   userId: string,
@@ -18,6 +19,7 @@ export async function createConversationDoc(
     maxTotal: null,
     lastOrderId: null,
     pendingCancelOrderId: null,
+    dietOverride: null,
     createdAt: now,
     updatedAt: now,
   });
@@ -95,6 +97,7 @@ export async function updateConversationDoc(params: {
   maxTotal: number | null;
   lastOrderId: string | null;
   pendingCancelOrderId?: string | null;
+  dietOverride?: Diet | null;
   now: Date;
 }): Promise<ConversationDoc | null> {
   if (!mongoose.isValidObjectId(params.conversationId)) {
@@ -110,6 +113,7 @@ export async function updateConversationDoc(params: {
         maxTotal: params.maxTotal,
         lastOrderId: params.lastOrderId,
         pendingCancelOrderId: params.pendingCancelOrderId ?? null,
+        dietOverride: params.dietOverride ?? null,
         updatedAt: params.now,
       },
     },

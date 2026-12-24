@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   detectAmbiguousAllergySignal,
   evaluatePriceWarnings,
+  extractChatDiet,
   extractChatExclusions,
   extractMaxTotal,
   mergeChatConstraints,
+  stricterDiet,
 } from "@/agent/intent";
 
 describe("chat allergy and price limit extractor (pure)", () => {
@@ -104,5 +106,21 @@ describe("chat allergy and price limit extractor (pure)", () => {
     expect(check.exceedsChatLimit).toBe(true);
     expect(check.exceedsProfileBudget).toBe(true);
     expect(check.warnings.length).toBe(2);
+  });
+
+  it("extracts stricter diets from chat without ever loosening profile diet", () => {
+    expect(extractChatDiet("I'm vegetarian today")).toBe("veg");
+    expect(extractChatDiet("give me veg food")).toBe("veg");
+    expect(extractChatDiet("pure veg dinner please")).toBe("veg");
+    expect(extractChatDiet("make it jain")).toBe("jain");
+    expect(extractChatDiet("eggetarian options")).toBe("eggetarian");
+    expect(extractChatDiet("I want non-veg biryani")).toBeNull();
+    expect(extractChatDiet("not vegetarian today")).toBeNull();
+
+    expect(stricterDiet("nonveg", "veg")).toBe("veg");
+    expect(stricterDiet("veg", "jain")).toBe("jain");
+    expect(stricterDiet("jain", "veg")).toBe("jain");
+    expect(stricterDiet("jain", "nonveg")).toBe("jain");
+    expect(stricterDiet("eggetarian", "veg")).toBe("veg");
   });
 });

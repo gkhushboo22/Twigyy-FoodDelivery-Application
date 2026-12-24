@@ -632,6 +632,134 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
     expect(
       turn.toolCalls.some((t) => t.toolName === "add_to_cart" && t.isError),
     ).toBe(true);
+    const cart = await CartModel.findOne({ userId: user.userId }).lean();
+    expect(cart?.items ?? []).toEqual([]);
+    expect(cart?.excludeAllergens ?? []).toEqual(["peanut"]);
+  });
+
+  it("enforces stricter chat-stated diet ('I'm vegetarian today') in code on add_to_cart and preview_order", async () => {
+    const user = await signup({
+      email: "agent-diet-override@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "nonveg",
+      allergens: [],
+    });
+    const profile = await getProfile(user.userId);
+
+    // Turn 1: nonveg user says "I'm vegetarian today", model tries D0002 (Chettinad Chicken).
+    let step = 0;
+    const turn1 = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "I'm vegetarian today, add D0002",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.10",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) {
+          return toolCallResult("d1", "add_to_cart", { dish_id: "D0002" });
+        }
+        return textResult("Blocked chicken because you asked for vegetarian today.");
+      }),
+    });
+
+    expect(turn1.effectiveDiet).toBe("veg");
+    expect(
+      turn1.toolCalls.some(
+        (t) =>
+          t.toolName === "add_to_cart" &&
+          t.isError &&
+          t.summary.includes("DIET_BLOCKED"),
+      ),
+    ).toBe(true);
     expect(await CartModel.findOne({ userId: user.userId }).lean()).toBeNull();
+
+    // Turn 2: stricter diet persists across turns even if user does not repeat it.
+    let step2 = 0;
+    const turn2 = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: turn1.conversationId,
+      userMessage: "actually add D0002 now",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.10",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step2 += 1;
+        if (step2 === 1) {
+          return toolCallResult("d2", "add_to_cart", { dish_id: "D0002" });
+        }
+        return textResult("Still vegetarian in this chat.");
+      }),
+    });
+    expect(turn2.effectiveDiet).toBe("veg");
+    expect(
+      turn2.toolCalls.some(
+        (t) =>
+          t.toolName === "add_to_cart" &&
+          t.isError &&
+          t.summary.includes("DIET_BLOCKED"),
+      ),
+    ).toBe(true);
+
+    // Also test a cart that already held nonveg D0002 BEFORE user said "I'm vegetarian today":
+    // preview_order must block it!
+    const user2 = await signup({
+      email: "agent-diet-preview@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "nonveg",
+      allergens: [],
+    });
+    const profile2 = await getProfile(user2.userId);
+    let pStep1 = 0;
+    const setupTurn = await runAgentTurn({
+      userId: user2.userId,
+      profile: profile2,
+      userMessage: "add D0002",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.11",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        pStep1 += 1;
+        if (pStep1 === 1) {
+          return toolCallResult("dp1", "add_to_cart", { dish_id: "D0002" });
+        }
+        return textResult("Added D0002.");
+      }),
+    });
+
+    let pStep2 = 0;
+    const blockedPreview = await runAgentTurn({
+      userId: user2.userId,
+      profile: profile2,
+      conversationId: setupTurn.conversationId,
+      userMessage: "actually I'm vegetarian today, preview my order",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.11",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        pStep2 += 1;
+        if (pStep2 === 1) {
+          return toolCallResult("dp2", "preview_order", {});
+        }
+        return textResult("Preview blocked due to vegetarian preference.");
+      }),
+    });
+    expect(blockedPreview.pendingConfirmation).toBeNull();
+    expect(
+      blockedPreview.toolCalls.some(
+        (t) =>
+          t.toolName === "preview_order" &&
+          t.isError &&
+          t.summary.includes("DIET_BLOCKED"),
+      ),
+    ).toBe(true);
   });
 });

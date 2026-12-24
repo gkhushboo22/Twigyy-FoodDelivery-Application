@@ -8,7 +8,9 @@ import {
 import {
   detectAmbiguousAllergySignal,
   evaluatePriceWarnings,
+  extractChatDiet,
   mergeChatConstraints,
+  stricterDiet,
 } from "@/agent/intent";
 import { withEphemeralMcpClient } from "@/agent/mcpClient";
 import {
@@ -23,9 +25,10 @@ import {
 } from "@/agent/model";
 import { buildGenieSystemPrompt } from "@/agent/prompt";
 import type { StoredToolTrace } from "@/db/models/conversation";
+import { findDishById, findDishesByIds } from "@/db/queries/dishes";
 import { AppError } from "@/domain/errors";
-import { mergeAllergens } from "@/domain/rules";
-import type { ProfileData } from "@/domain/types";
+import { evaluateDishSafety, mergeAllergens } from "@/domain/rules";
+import type { Diet, ProfileData } from "@/domain/types";
 
 const MAX_TOOL_STEPS = 8;
 
@@ -44,6 +47,7 @@ export interface AgentTurnResult {
   lastOrderId: string | null;
   excludeAllergens: string[];
   maxTotal: number | null;
+  effectiveDiet?: Diet;
   provider: string;
   modelId: string;
   latencyMs: number;
@@ -170,6 +174,14 @@ export async function runAgentTurn(params: {
     trimmedMessage,
   );
   const ambiguousAllergySignal = detectAmbiguousAllergySignal(trimmedMessage);
+  const detectedDiet = extractChatDiet(trimmedMessage);
+  const effectiveDiet = stricterDiet(
+    params.profile.diet,
+    state.dietOverride,
+    detectedDiet,
+  );
+  const dietOverride: Diet | null =
+    effectiveDiet !== params.profile.diet ? effectiveDiet : null;
 
   let pendingConfirmation = state.pendingConfirmation;
   let pendingCancelOrderId = state.pendingCancelOrderId;
@@ -216,6 +228,7 @@ export async function runAgentTurn(params: {
           toolCalls,
           pendingConfirmation,
           pendingCancelOrderId: null,
+          dietOverride,
           excludeAllergens: constraints.excludeAllergens,
           maxTotal: constraints.maxTotal,
           lastOrderId,
@@ -263,6 +276,7 @@ export async function runAgentTurn(params: {
         toolCalls,
         pendingConfirmation,
         pendingCancelOrderId: null,
+        dietOverride,
         excludeAllergens: constraints.excludeAllergens,
         maxTotal: constraints.maxTotal,
         lastOrderId,
@@ -335,6 +349,7 @@ export async function runAgentTurn(params: {
         assistantText: reply,
         toolCalls,
         pendingConfirmation,
+        dietOverride,
         excludeAllergens: constraints.excludeAllergens,
         maxTotal: constraints.maxTotal,
         lastOrderId,
@@ -383,6 +398,7 @@ export async function runAgentTurn(params: {
       assistantText: reply,
       toolCalls,
       pendingConfirmation,
+      dietOverride,
       excludeAllergens: constraints.excludeAllergens,
       maxTotal: constraints.maxTotal,
       lastOrderId,
@@ -444,6 +460,7 @@ export async function runAgentTurn(params: {
         assistantText: reply,
         toolCalls,
         pendingConfirmation,
+        dietOverride,
         excludeAllergens: constraints.excludeAllergens,
         maxTotal: constraints.maxTotal,
         lastOrderId,
@@ -495,6 +512,7 @@ export async function runAgentTurn(params: {
       assistantText: reply,
       toolCalls,
       pendingConfirmation: null,
+      dietOverride: null,
       excludeAllergens: [],
       maxTotal: null,
       lastOrderId,
@@ -530,6 +548,7 @@ export async function runAgentTurn(params: {
   const candidates = params.modelCandidates ?? resolveModelCandidates();
   const systemPrompt = buildGenieSystemPrompt({
     profile: params.profile,
+    effectiveDiet,
     extraExcludeAllergens: constraints.excludeAllergens,
     maxTotal: constraints.maxTotal,
     hasPendingConfirmation: pendingConfirmation !== null,
@@ -667,6 +686,66 @@ export async function runAgentTurn(params: {
               );
             }
 
+            // Enforce stricter chat-stated diet on search_restaurants.
+            if (
+              toolName === "search_restaurants" &&
+              (effectiveDiet === "veg" || effectiveDiet === "jain")
+            ) {
+              safeInput.veg_only = true;
+            }
+
+            // Enforce stricter chat-stated diet + allergens in code BEFORE add_to_cart runs.
+            if (toolName === "add_to_cart") {
+              const mode =
+                typeof safeInput.mode === "string"
+                  ? safeInput.mode.trim().toLowerCase()
+                  : "add";
+              const qty =
+                safeInput.quantity === undefined || safeInput.quantity === null
+                  ? 1
+                  : Number(safeInput.quantity);
+              const isRemoving = mode === "remove" || (mode === "set" && qty === 0);
+              const dishId =
+                typeof safeInput.dish_id === "string"
+                  ? safeInput.dish_id.trim().toUpperCase()
+                  : "";
+
+              if (!isRemoving && dishId && effectiveDiet !== params.profile.diet) {
+                const dishDoc = await findDishById(dishId);
+                if (dishDoc) {
+                  const safety = evaluateDishSafety(
+                    {
+                      name: dishDoc.name,
+                      vegType: dishDoc.vegType,
+                      jainFriendly: dishDoc.jainFriendly,
+                      allergens: dishDoc.allergens,
+                    },
+                    effectiveDiet,
+                    [...params.profile.allergens, ...constraints.excludeAllergens],
+                  );
+                  if (!safety.allowed) {
+                    const trace: StoredToolTrace = {
+                      toolName,
+                      input: safeInput,
+                      summary: `${safety.code}: ${safety.reason}`,
+                      isError: true,
+                    };
+                    toolCalls.push(trace);
+                    emit({ type: "tool", trace });
+                    return {
+                      isError: true,
+                      content: [
+                        {
+                          type: "text",
+                          text: `${safety.code}: ${safety.reason} Do NOT add this dish while the user's stricter diet (${effectiveDiet}) is active in this chat. Offer a safe ${effectiveDiet} alternative instead.`,
+                        },
+                      ],
+                    };
+                  }
+                }
+              }
+            }
+
             if (shouldClearPendingOnTool(toolName)) {
               pendingConfirmation = null;
             }
@@ -727,6 +806,47 @@ export async function runAgentTurn(params: {
                 createdAt: now.toISOString(),
                 expiresAt: preview.expires_at,
               };
+
+              // Re-check stricter chat-stated diet + allergens on every preview_order item.
+              const previewDishDocs = await findDishesByIds(
+                preview.items.map((item) => item.dish_id),
+              );
+              const blockedAllergens = [
+                ...params.profile.allergens,
+                ...constraints.excludeAllergens,
+              ];
+              for (const dishDoc of previewDishDocs) {
+                const safety = evaluateDishSafety(
+                  {
+                    name: dishDoc.name,
+                    vegType: dishDoc.vegType,
+                    jainFriendly: dishDoc.jainFriendly,
+                    allergens: dishDoc.allergens,
+                  },
+                  effectiveDiet,
+                  blockedAllergens,
+                );
+                if (!safety.allowed) {
+                  pendingConfirmation = null;
+                  const trace: StoredToolTrace = {
+                    toolName,
+                    input: safeInput,
+                    summary: `Blocked preview (${safety.code}): ${dishDoc.name} — ${safety.reason}`,
+                    isError: true,
+                  };
+                  toolCalls.push(trace);
+                  emit({ type: "tool", trace });
+                  return {
+                    isError: true,
+                    content: [
+                      {
+                        type: "text",
+                        text: `Order preview blocked (${safety.code}): ${dishDoc.name} is not allowed for your active diet (${effectiveDiet}) or allergens. Remove it and choose a safe alternative.`,
+                      },
+                    ],
+                  };
+                }
+              }
 
               if (priceCheck.exceedsChatLimit) {
                 pendingConfirmation = null;
@@ -860,6 +980,7 @@ export async function runAgentTurn(params: {
     toolCalls,
     pendingConfirmation,
     pendingCancelOrderId,
+    dietOverride,
     excludeAllergens: constraints.excludeAllergens,
     maxTotal: constraints.maxTotal,
     lastOrderId,
@@ -874,6 +995,7 @@ export async function runAgentTurn(params: {
     lastOrderId,
     excludeAllergens: constraints.excludeAllergens,
     maxTotal: constraints.maxTotal,
+    effectiveDiet,
     provider: usedProvider,
     modelId: usedModelId,
     latencyMs: Date.now() - startedAt,

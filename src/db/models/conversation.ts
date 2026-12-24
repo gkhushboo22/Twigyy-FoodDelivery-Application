@@ -1,5 +1,6 @@
 import mongoose, { Schema, type Model, type Types } from "mongoose";
 import type { PendingConfirmation } from "@/agent/gate";
+import type { Diet } from "@/domain/types";
 
 export interface StoredToolTrace {
   toolName: string;
@@ -24,6 +25,7 @@ export interface ConversationDoc {
   maxTotal: number | null;
   lastOrderId: string | null;
   pendingCancelOrderId?: string | null;
+  dietOverride?: Diet | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -92,6 +94,11 @@ const conversationSchema = new Schema<ConversationDoc>(
     maxTotal: { type: Number, default: null },
     lastOrderId: { type: String, default: null },
     pendingCancelOrderId: { type: String, default: null },
+    dietOverride: {
+      type: String,
+      enum: ["veg", "jain", "eggetarian", "nonveg"],
+      default: null,
+    },
     createdAt: { type: Date, required: true, default: () => new Date() },
     updatedAt: { type: Date, required: true, default: () => new Date() },
   },
