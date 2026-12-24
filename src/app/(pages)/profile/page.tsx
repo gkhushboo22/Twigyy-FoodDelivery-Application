@@ -51,6 +51,7 @@ export default function ProfilePage() {
         if (profileRes.status === 401) {
           setUnauthorized(true);
           setLoading(false);
+          router.replace("/login");
           return;
         }
 
@@ -78,7 +79,7 @@ export default function ProfilePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [router]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -178,13 +179,21 @@ export default function ProfilePage() {
             Update your food preferences, budget, and delivery address.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm hover:bg-neutral-100"
-        >
-          Log out
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/chat"
+            className="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+          >
+            Open Genie Chat
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-sm hover:bg-neutral-100"
+          >
+            Log out
+          </button>
+        </div>
       </div>
 
       <form

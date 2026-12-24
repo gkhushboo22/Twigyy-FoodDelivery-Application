@@ -32,7 +32,7 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/profile");
+      router.push("/chat");
       router.refresh();
     } catch {
       setError("Network error. Please try again.");

@@ -46,7 +46,7 @@ export default function SignupPage() {
         return;
       }
 
-      router.push("/profile");
+      router.push("/chat?welcome=1");
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
