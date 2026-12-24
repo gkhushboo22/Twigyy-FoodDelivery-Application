@@ -1,6 +1,20 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { ToolTrace, type ToolTraceItem } from "@/components/ToolTrace";
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    return part;
+  });
+}
 
 export interface UiChatMessage {
   id: string;
@@ -106,7 +120,11 @@ export function ChatMessages({
             <ToolTrace calls={message.toolCalls} />
           ) : null}
           <div className="whitespace-pre-wrap leading-relaxed">
-            {message.content || (streaming ? "Thinking..." : "")}
+            {message.content
+              ? renderInlineMarkdown(message.content)
+              : streaming
+                ? "Thinking..."
+                : ""}
           </div>
         </div>
       ))}
