@@ -4,7 +4,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 
 - **Live URL:** https://twigyy-food-delivery-application.vercel.app
 - **MCP Endpoint:** `https://twigyy-food-delivery-application.vercel.app/mcp`
-- **Scope:** Phase 1 (backend) and Phase 2 (MCP server) are complete. Phase 3 (Genie AI chat app & evals) is not started yet.
+- **Scope:** Phase 1 (backend), Phase 2 (MCP server), and Phase 3 (Genie AI chat app, code guardrails, and M6 eval harness) are built. Bonus features (voice, Hinglish enhancements, SSE push order tracking) are held until after final verification.
 
 ## Requirements
 
@@ -37,6 +37,13 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 | `MONGODB_URI` | MongoDB connection string (Atlas M0 free cluster recommended) |
 | `SESSION_SECRET` | Random secret string, at least 32 characters (for HS256 JWT cookies) |
 | `APP_URL` | Public origin URL, e.g. `http://localhost:3000` or your Vercel URL |
+| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 44 tests without touching your app DB |
+| `GEMINI_API_KEY` | *(Pick any ONE LLM key)* Google AI Studio free tier (`gemini-3.5-flash-lite`) |
+| `GROQ_API_KEY` | *(Optional)* Groq free tier (`openai/gpt-oss-120b`) |
+| `OPENROUTER_API_KEY` | *(Optional)* OpenRouter free models |
+| `MISTRAL_API_KEY` | *(Optional)* Mistral API key (`mistral-small-latest`) — note Mistral Free mode currently requires funded credits (`HTTP 402`) |
+| `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` / `LLM_BASE_URL` | *(Optional)* Universal override for any OpenAI-compatible provider |
+| `LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL` | *(Optional)* Explicit fallback provider when primary hits `429` |
 
 ## Demo Logins (seed script, demo-only passwords)
 
@@ -175,7 +182,16 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | MCP server (`/mcp`, 8 tools, CORS, smoke script) | Done | `mcp-handler` v2 + `@modelcontextprotocol/server` v2; stateless bearer auth |
 | Live MCP smoke test on deployed URL | Done | `npm run mcp:smoke -- https://twigyy-food-delivery-application.vercel.app` passed all checks (401, 8 tools, `D0010` trap, full order + cancel flow) |
 | Manual MCP Inspector check | Done | Connected to live `/mcp`, listed all 8 tools, verified `DIET_BLOCKED` (`D0002`) and `CART_EMPTY` (`preview_order`); Cursor/Claude Desktop pending manual check |
-| Phase 3 (Genie AI chat app & M6 evals) | Not done | Out of scope for Phase 2 |
+| Phase 3 Genie chat (`/chat`, `/api/chat`, streaming tool trace, live cart panel, order status card) | Done | Gated behind login/signup; personalized profile bar, live order countdown/timestamps, clean cancelled state; uses `src/agent/run.ts` over `/mcp` |
+| M5 Agent guardrails (`gate.ts`, `intent.ts`, `place_order` hidden from model) | Done | Verified by 12 fake-model + pure tests (`tests/agent.test.ts`, `tests/gate.test.ts`, `tests/intent.test.ts`) |
+| M6 Eval script (`npm run eval`, 40 intents, resumable, separate `twiggy_eval` DB) | Done (partial run: 8/40) | `8/8` passed (`0` violations, avg `3.00` tools, ₹0 cost) in `evals/results.md`; remaining intents 9–40 can be resumed with `npm run eval` |
+| Eval results table | Partial (8/40) | See [evals/results.md](evals/results.md) for current real results; full 40-intent run next |
+
+## Known Limits
+
+- External MCP agents: the server cannot cryptographically prove a human said "yes" to an external agent. The `confirmation_id` proves `preview_order` ran and bound the cart hash, prices, total, and address for 5 minutes; `> ₹2,000` requires two separate `place_order` calls.
+- Free-tier LLM rate limits (e.g. Gemini AI Studio / Groq) throttle multi-step tool loops; `src/agent/model.ts` throttles, retries with backoff on `429`, and supports fallback chains across multiple keys.
+- Some intents in `data/intents.json` are impossible with the dataset (e.g., paneer biryani in Pune, soy-free Chinese in Hyderabad) — an honest refusal with a safe alternative counts as correct.
 
 ## AI Usage Log
 
@@ -184,3 +200,4 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | 2026-12-23 | Antigravity | Phase 1 backend, models, domain rules, routes, pages, tests, docs | Verified Zod 4, Next.js 16 async params/cookies, Mongoose caching, `jose` v6; kept dataset verbatim; passed `tsc`, `eslint`, `vitest`, `next build`, and secret scan |
 | 2026-12-23 | Antigravity | Review fixes (allergen parsing, `.env.local` loader in seed, sequential tx awaits, sticky/cleared `excludeAllergens`, restaurant name search) | Separate commit per fix with unit + Atlas replica-set tests (`28/28` passed); secret scan clean |
 | 2026-12-23 | Antigravity | Phase 2 MCP server (`/mcp`, 8 tools, snake_case schemas, CORS, smoke script, tests, docs) | Checked installed `mcp-handler@2.6.0` and `@modelcontextprotocol/server@2.6.0` `.d.mts` APIs directly; verified ₹0 open-source/free-tier cost; tested end-to-end with `@modelcontextprotocol/client@2.6.0` against Atlas `twiggy_test`; passed live `mcp:smoke` and MCP Inspector check on Vercel |
+| 2026-12-24 | Antigravity | Phase 2 review fixes + `TEST_MONGODB_URI` guard + Phase 3 Genie agent, UI, guardrails, and M6 eval harness | Verified AI SDK `7.1.20` and provider `.d.ts` APIs; discovered Mistral Free mode returns HTTP `402` and added universal multi-provider router (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `LLM_API_KEY` + `LLM_BASE_URL`); passed `typecheck`, `lint`, `next build --webpack` (20 routes), and `44/44` Vitest tests |
