@@ -205,9 +205,14 @@ export default function ProfilePage() {
             City
             <select
               value={city}
-              onChange={(e) =>
-                setCity(e.target.value as (typeof CITIES)[number])
-              }
+              onChange={(e) => {
+                const nextCity = e.target.value as (typeof CITIES)[number];
+                if (nextCity !== city) {
+                  setCity(nextCity);
+                  setLat("");
+                  setLng("");
+                }
+              }}
               className="rounded-md border border-neutral-300 px-3 py-2"
             >
               {CITIES.map((option) => (
@@ -264,6 +269,7 @@ export default function ProfilePage() {
             <input
               type="number"
               step="any"
+              placeholder="Auto (city centre)"
               value={lat}
               onChange={(e) => setLat(e.target.value)}
               className="rounded-md border border-neutral-300 px-3 py-2"
@@ -274,6 +280,7 @@ export default function ProfilePage() {
             <input
               type="number"
               step="any"
+              placeholder="Auto (city centre)"
               value={lng}
               onChange={(e) => setLng(e.target.value)}
               className="rounded-md border border-neutral-300 px-3 py-2"
