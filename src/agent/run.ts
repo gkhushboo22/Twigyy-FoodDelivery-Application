@@ -1,5 +1,6 @@
 import { generateText, stepCountIs, streamText, type ToolSet } from "ai";
 import {
+  classifyCancelConfirmationMessage,
   decideConfirmationAction,
   shouldClearPendingOnTool,
   type PendingConfirmation,
@@ -169,8 +170,126 @@ export async function runAgentTurn(params: {
   );
 
   let pendingConfirmation = state.pendingConfirmation;
+  let pendingCancelOrderId = state.pendingCancelOrderId;
+  let declinedCancelNotice = "";
   let lastOrderId = state.lastOrderId;
   const toolCalls: StoredToolTrace[] = [];
+
+  // Code-enforced cancel confirmation gate: never cancel on the first request.
+  if (pendingCancelOrderId) {
+    const cancelDecision = classifyCancelConfirmationMessage(trimmedMessage);
+    const targetOrderId = pendingCancelOrderId;
+    pendingCancelOrderId = null;
+
+    if (cancelDecision !== "yes") {
+      declinedCancelNotice = `(The user did NOT confirm cancelling order ${targetOrderId}. Do not call cancel_order unless they ask again.) `;
+    } else {
+      const outcome = await withEphemeralMcpClient({
+        userId: params.userId,
+        mcpUrl: params.mcpUrl,
+        ip: params.ip,
+        now,
+        fetchFn: params.fetchFn,
+        fn: async (mcp) =>
+          mcp.callTool("cancel_order", { order_id: targetOrderId }),
+      });
+
+      if (outcome.isError) {
+        const err = extractMcpError(outcome);
+        const trace: StoredToolTrace = {
+          toolName: "cancel_order",
+          input: { order_id: targetOrderId },
+          summary: `${err.code}: ${err.message}`,
+          isError: true,
+        };
+        toolCalls.push(trace);
+        emit({ type: "tool", trace });
+
+        const reply = `I couldn't cancel order **${targetOrderId}** (${err.code}): ${err.message}`;
+        emit({ type: "text_delta", text: reply });
+        const saved = await saveConversationTurn({
+          state,
+          userText: trimmedMessage,
+          assistantText: reply,
+          toolCalls,
+          pendingConfirmation,
+          pendingCancelOrderId: null,
+          excludeAllergens: constraints.excludeAllergens,
+          maxTotal: constraints.maxTotal,
+          lastOrderId,
+          now,
+        });
+        const result: AgentTurnResult = {
+          conversationId: saved.id,
+          reply,
+          toolCalls,
+          pendingConfirmation,
+          lastOrderId,
+          excludeAllergens: constraints.excludeAllergens,
+          maxTotal: constraints.maxTotal,
+          provider: "gate",
+          modelId: "code",
+          latencyMs: Date.now() - startedAt,
+          usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        };
+        emit({
+          type: "state",
+          pendingConfirmation,
+          lastOrderId,
+          excludeAllergens: constraints.excludeAllergens,
+          maxTotal: constraints.maxTotal,
+        });
+        emit({ type: "done", result });
+        return result;
+      }
+
+      const trace: StoredToolTrace = {
+        toolName: "cancel_order",
+        input: { order_id: targetOrderId },
+        summary: `Order ${targetOrderId} cancelled`,
+        isError: false,
+      };
+      toolCalls.push(trace);
+      emit({ type: "tool", trace });
+
+      const reply = `Order **${targetOrderId}** has been cancelled.`;
+      emit({ type: "text_delta", text: reply });
+      const saved = await saveConversationTurn({
+        state,
+        userText: trimmedMessage,
+        assistantText: reply,
+        toolCalls,
+        pendingConfirmation,
+        pendingCancelOrderId: null,
+        excludeAllergens: constraints.excludeAllergens,
+        maxTotal: constraints.maxTotal,
+        lastOrderId,
+        now,
+      });
+      const result: AgentTurnResult = {
+        conversationId: saved.id,
+        reply,
+        toolCalls,
+        pendingConfirmation,
+        lastOrderId,
+        excludeAllergens: constraints.excludeAllergens,
+        maxTotal: constraints.maxTotal,
+        provider: "gate",
+        modelId: "code",
+        latencyMs: Date.now() - startedAt,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      };
+      emit({
+        type: "state",
+        pendingConfirmation,
+        lastOrderId,
+        excludeAllergens: constraints.excludeAllergens,
+        maxTotal: constraints.maxTotal,
+      });
+      emit({ type: "done", result });
+      return result;
+    }
+  }
 
   // Code-enforced confirmation gate: place_order is NEVER given to the model.
   const gateDecision = decideConfirmationAction({
@@ -412,10 +531,14 @@ export async function runAgentTurn(params: {
     extraExcludeAllergens: constraints.excludeAllergens,
     maxTotal: constraints.maxTotal,
     hasPendingConfirmation: pendingConfirmation !== null,
+    hasPendingCancelConfirmation: declinedCancelNotice.length > 0,
   });
   const history = [
     ...trimHistoryForModel(state.messages),
-    { role: "user" as const, content: `${expiredNotice}${trimmedMessage}` },
+    {
+      role: "user" as const,
+      content: `${expiredNotice}${declinedCancelNotice}${trimmedMessage}`,
+    },
   ];
 
   const {
@@ -457,6 +580,55 @@ export async function runAgentTurn(params: {
             options?: unknown,
           ) => {
             const safeInput: Record<string, unknown> = { ...(rawInput ?? {}) };
+
+            // Code-enforced cancel confirmation: intercept cancel_order on first request.
+            if (toolName === "cancel_order") {
+              const requestedId =
+                typeof safeInput.order_id === "string" &&
+                safeInput.order_id.trim().length > 0
+                  ? safeInput.order_id.trim()
+                  : lastOrderId;
+
+              if (!requestedId) {
+                const trace: StoredToolTrace = {
+                  toolName,
+                  input: safeInput,
+                  summary: "Missing order_id for cancellation confirmation",
+                  isError: true,
+                };
+                toolCalls.push(trace);
+                emit({ type: "tool", trace });
+                return {
+                  isError: true,
+                  content: [
+                    {
+                      type: "text",
+                      text: "No order ID found to cancel. Call track_order first or ask the user which order to cancel.",
+                    },
+                  ],
+                };
+              }
+
+              pendingCancelOrderId = requestedId;
+              pendingConfirmation = null;
+              const trace: StoredToolTrace = {
+                toolName,
+                input: { order_id: requestedId },
+                summary: `Confirmation required before cancelling order ${requestedId}`,
+                isError: true,
+              };
+              toolCalls.push(trace);
+              emit({ type: "tool", trace });
+              return {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: `Confirmation required before cancelling order ${requestedId}. Do NOT tell the user it is cancelled yet. Ask the user clearly: "Are you sure you want to cancel order ${requestedId}? Reply yes to cancel or no to keep it."`,
+                  },
+                ],
+              };
+            }
 
             // Force-merge chat-stated allergens onto every search_restaurants and add_to_cart call.
             if (
@@ -555,6 +727,7 @@ export async function runAgentTurn(params: {
               }
 
               pendingConfirmation = candidatePending;
+              pendingCancelOrderId = null;
             }
 
             const trace: StoredToolTrace = {
@@ -663,6 +836,7 @@ export async function runAgentTurn(params: {
     assistantText: finalReply,
     toolCalls,
     pendingConfirmation,
+    pendingCancelOrderId,
     excludeAllergens: constraints.excludeAllergens,
     maxTotal: constraints.maxTotal,
     lastOrderId,

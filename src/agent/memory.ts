@@ -22,6 +22,7 @@ export interface ConversationState {
   excludeAllergens: string[];
   maxTotal: number | null;
   lastOrderId: string | null;
+  pendingCancelOrderId: string | null;
 }
 
 function toState(doc: ConversationDoc): ConversationState {
@@ -38,6 +39,7 @@ function toState(doc: ConversationDoc): ConversationState {
     excludeAllergens: [...doc.excludeAllergens],
     maxTotal: doc.maxTotal ?? null,
     lastOrderId: doc.lastOrderId ?? null,
+    pendingCancelOrderId: doc.pendingCancelOrderId ?? null,
   };
 }
 
@@ -99,6 +101,7 @@ export async function saveConversationTurn(params: {
   excludeAllergens: string[];
   maxTotal: number | null;
   lastOrderId: string | null;
+  pendingCancelOrderId?: string | null;
   now: Date;
 }): Promise<ConversationState> {
   const nextMessages: StoredChatMessage[] = [
@@ -127,6 +130,7 @@ export async function saveConversationTurn(params: {
     excludeAllergens: params.excludeAllergens,
     maxTotal: params.maxTotal,
     lastOrderId: params.lastOrderId,
+    pendingCancelOrderId: params.pendingCancelOrderId ?? null,
     now: params.now,
   });
 

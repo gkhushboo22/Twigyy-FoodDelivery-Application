@@ -17,6 +17,7 @@ export async function createConversationDoc(
     excludeAllergens: [],
     maxTotal: null,
     lastOrderId: null,
+    pendingCancelOrderId: null,
     createdAt: now,
     updatedAt: now,
   });
@@ -52,6 +53,7 @@ export async function updateConversationDoc(params: {
   excludeAllergens: string[];
   maxTotal: number | null;
   lastOrderId: string | null;
+  pendingCancelOrderId?: string | null;
   now: Date;
 }): Promise<ConversationDoc | null> {
   if (!mongoose.isValidObjectId(params.conversationId)) {
@@ -66,6 +68,7 @@ export async function updateConversationDoc(params: {
         excludeAllergens: params.excludeAllergens,
         maxTotal: params.maxTotal,
         lastOrderId: params.lastOrderId,
+        pendingCancelOrderId: params.pendingCancelOrderId ?? null,
         updatedAt: params.now,
       },
     },

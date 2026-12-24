@@ -408,4 +408,125 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
     expect(tokens.length).toBe(1);
     expect(tokens[0]?.revokedAt).not.toBeNull();
   });
+
+  it("requires explicit confirmation before cancelling an order in chat", async () => {
+    const user = await signup({
+      email: "agent-cancel@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+    });
+    const profile = await getProfile(user.userId);
+
+    // Add 1x D0001 and preview.
+    let step = 0;
+    const previewTurn = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "order D0001 and preview",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) {
+          return toolCallResult("c1", "add_to_cart", { dish_id: "D0001", quantity: 1 });
+        }
+        if (step === 2) return toolCallResult("c2", "preview_order", {});
+        return textResult("Preview ready. Reply yes to place.");
+      }),
+    });
+
+    // Place order via gate.
+    const placed = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: previewTurn.conversationId,
+      userMessage: "yes",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("unused")),
+    });
+    const orderId = placed.lastOrderId!;
+    expect(orderId).toBeTruthy();
+
+    // Turn 1: user asks to cancel -> model calls cancel_order -> code intercepts!
+    let cancelStep = 0;
+    const firstCancel = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: previewTurn.conversationId,
+      userMessage: "cancel my order",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        cancelStep += 1;
+        if (cancelStep === 1) {
+          return toolCallResult("cx1", "cancel_order", { order_id: orderId });
+        }
+        return textResult("Are you sure you want to cancel this order?");
+      }),
+    });
+    expect(
+      firstCancel.toolCalls.some(
+        (t) => t.toolName === "cancel_order" && t.isError,
+      ),
+    ).toBe(true);
+    expect((await OrderModel.findById(orderId).lean())?.cancelledAt).toBeNull();
+
+    // Turn 2: user declines -> pending cancel cleared, order stays active.
+    await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: previewTurn.conversationId,
+      userMessage: "no, keep it",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("Okay, keeping your order!")),
+    });
+    expect((await OrderModel.findById(orderId).lean())?.cancelledAt).toBeNull();
+
+    // Turn 3: user asks to cancel again -> code intercepts again.
+    let cancelStep2 = 0;
+    await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: previewTurn.conversationId,
+      userMessage: "cancel my order",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        cancelStep2 += 1;
+        if (cancelStep2 === 1) {
+          return toolCallResult("cx2", "cancel_order", { order_id: orderId });
+        }
+        return textResult("Confirm cancellation?");
+      }),
+    });
+    expect((await OrderModel.findById(orderId).lean())?.cancelledAt).toBeNull();
+
+    // Turn 4: user confirms clearly -> server cancels order via MCP in code!
+    const confirmedCancel = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      conversationId: previewTurn.conversationId,
+      userMessage: "yes, cancel it",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.6",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => textResult("unused")),
+    });
+    expect(confirmedCancel.reply.toLowerCase()).toContain("cancelled");
+    expect((await OrderModel.findById(orderId).lean())?.cancelledAt).not.toBeNull();
+  });
 });

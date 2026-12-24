@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifyCancelConfirmationMessage,
   classifyConfirmationMessage,
   decideConfirmationAction,
   shouldClearPendingOnTool,
@@ -132,5 +133,30 @@ describe("confirmation gate (pure)", () => {
 
     expect(shouldClearPendingOnTool("add_to_cart")).toBe(true);
     expect(shouldClearPendingOnTool("view_cart")).toBe(false);
+  });
+
+  it("requires explicit confirmation before cancelling an order", () => {
+    for (const phrase of [
+      "yes",
+      "YES!",
+      "yes, cancel it",
+      "cancel order",
+      "haan cancel kar do",
+      "confirm",
+    ]) {
+      expect(classifyCancelConfirmationMessage(phrase), phrase).toBe("yes");
+    }
+
+    for (const phrase of [
+      "no",
+      "keep it",
+      "wait, don't cancel",
+      "yes?",
+      "maybe later",
+      "never mind",
+      "",
+    ]) {
+      expect(classifyCancelConfirmationMessage(phrase), phrase).toBe("not_yes");
+    }
   });
 });

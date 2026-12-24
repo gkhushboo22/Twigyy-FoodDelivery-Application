@@ -118,3 +118,37 @@ export function decideConfirmationAction(params: {
 export function shouldClearPendingOnTool(toolName: string): boolean {
   return toolName === "add_to_cart";
 }
+
+const CLEAR_CANCEL_YES_PATTERNS: ReadonlyArray<RegExp> = [
+  /^(?:yes|y|yep|yeah|yup|sure|ok|okay|confirm|confirmed|proceed|go ahead|do it|cancel|cancel it|cancel order|cancel the order|cancel my order|haan|haanji|han|ha|ji haan)$/,
+  /^(?:yes|yep|yeah|yup|ok|okay|sure|haan|haanji|han|ha)\s+(?:please|confirm|confirmed|proceed|go ahead|cancel|cancel it|cancel order|cancel the order|cancel my order|do it|(?:cancel\s+)?(?:it\s+)?(?:kar do|kardo))$/,
+  /^(?:cancel|cancel it|cancel order|cancel the order|cancel my order)\s+(?:please|now|yes|kar do|kardo)$/,
+];
+
+const CANCEL_DISQUALIFYING_PATTERN =
+  /\?|\b(?:but|except|however|though|although|instead|wait|hold on|maybe|not|no|nope|nah|nahi|dont|don't|stop|keep|never mind|nevermind|what|which|how|why|when|who|where)\b/i;
+
+export function classifyCancelConfirmationMessage(
+  rawMessage: string,
+): ConfirmationClassification {
+  const trimmed = rawMessage.trim();
+  if (!trimmed) {
+    return "not_yes";
+  }
+
+  if (CANCEL_DISQUALIFYING_PATTERN.test(trimmed)) {
+    return "not_yes";
+  }
+
+  const normalized = trimmed
+    .toLowerCase()
+    .replaceAll(/[.,!]+/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+  if (CLEAR_CANCEL_YES_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return "yes";
+  }
+
+  return "not_yes";
+}

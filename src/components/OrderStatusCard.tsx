@@ -45,6 +45,7 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
   const [order, setOrder] = useState<OrderState | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [error, setError] = useState<string | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
@@ -105,6 +106,7 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
         return;
       }
       setOrder(data);
+      setConfirmingCancel(false);
       setNowMs(Date.now());
     } catch {
       setError("Network error while cancelling.");
@@ -214,14 +216,43 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
       {error ? <p className="mt-2 text-xs text-red-600">{error}</p> : null}
 
       {canCancel ? (
-        <button
-          type="button"
-          disabled={cancelling}
-          onClick={handleCancel}
-          className="mt-3 w-full rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-        >
-          {cancelling ? "Cancelling..." : "Cancel order"}
-        </button>
+        confirmingCancel ? (
+          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs">
+            <p className="font-medium text-red-900">
+              Are you sure you want to cancel this order?
+            </p>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={handleCancel}
+                className="flex-1 rounded-md bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {cancelling ? "Cancelling..." : "Yes, cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setConfirmingCancel(false)}
+                className="flex-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+              >
+                Keep order
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={cancelling}
+            onClick={() => {
+              setError(null);
+              setConfirmingCancel(true);
+            }}
+            className="mt-3 w-full rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+          >
+            Cancel order
+          </button>
+        )
       ) : null}
     </div>
   );

@@ -23,6 +23,7 @@ export interface ConversationDoc {
   excludeAllergens: string[];
   maxTotal: number | null;
   lastOrderId: string | null;
+  pendingCancelOrderId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -90,6 +91,7 @@ const conversationSchema = new Schema<ConversationDoc>(
     excludeAllergens: { type: [String], required: true, default: [] },
     maxTotal: { type: Number, default: null },
     lastOrderId: { type: String, default: null },
+    pendingCancelOrderId: { type: String, default: null },
     createdAt: { type: Date, required: true, default: () => new Date() },
     updatedAt: { type: Date, required: true, default: () => new Date() },
   },
