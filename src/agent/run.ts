@@ -186,6 +186,7 @@ export async function runAgentTurn(params: {
     effectiveDiet !== params.profile.diet ? effectiveDiet : null;
 
   let pendingConfirmation = state.pendingConfirmation;
+  let previewCreatedThisTurn = false;
   let pendingCancelOrderId = state.pendingCancelOrderId;
   let declinedCancelNotice = "";
   let lastOrderId = state.lastOrderId;
@@ -872,6 +873,7 @@ export async function runAgentTurn(params: {
               }
 
               pendingConfirmation = candidatePending;
+              previewCreatedThisTurn = true;
               pendingCancelOrderId = null;
             }
 
@@ -992,11 +994,30 @@ export async function runAgentTurn(params: {
     },
   });
 
-  const finalReply =
-    replyText.trim() ||
-    (pendingConfirmation
+  let finalReply = replyText.trim();
+  if (previewCreatedThisTurn && pendingConfirmation) {
+    const hasTotal =
+      finalReply.includes(`₹${pendingConfirmation.total}`) ||
+      finalReply.includes(`₹${pendingConfirmation.total.toLocaleString("en-IN")}`);
+    const hasAddress = finalReply
+      .toLowerCase()
+      .includes(pendingConfirmation.address.toLowerCase());
+    if (!finalReply || !hasTotal || !hasAddress) {
+      const largeNote =
+        pendingConfirmation.requiresLargeOrderConfirmation ||
+        pendingConfirmation.total > 2000
+          ? " (totals over ₹2,000 require confirming twice)"
+          : "";
+      const previewBlock = `${formatPreviewMessage(pendingConfirmation, [])}\n\nReply **yes** to place this order${largeNote}.`;
+      const appendix = finalReply ? `\n\n${previewBlock}` : previewBlock;
+      finalReply = finalReply ? `${finalReply}${appendix}` : previewBlock;
+      emit({ type: "text_delta", text: appendix });
+    }
+  } else if (!finalReply) {
+    finalReply = pendingConfirmation
       ? `${formatPreviewMessage(pendingConfirmation, [])}\n\nReply **yes** to place this order.`
-      : "How can I help with your order?");
+      : "How can I help with your order?";
+  }
 
   const saved = await saveConversationTurn({
     state,

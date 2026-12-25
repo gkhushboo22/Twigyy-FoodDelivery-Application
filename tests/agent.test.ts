@@ -849,4 +849,80 @@ describe("Genie agent guardrails with fake model (real /mcp + Atlas test DB)", (
     ).toBe(true);
     expect(profileB.userId).not.toBe(profileA.userId);
   });
+
+  it("blocks 'peanuts make me very sick' even if model omits exclude_allergens", async () => {
+    const user = await signup({
+      email: "agent-sick-phrase@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: [],
+    });
+    const profile = await getProfile(user.userId);
+
+    let step = 0;
+    const turn = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "peanuts make me very sick, add D0010",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.13",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) {
+          return toolCallResult("s1", "add_to_cart", { dish_id: "D0010" });
+        }
+        return textResult("Blocked due to peanut reaction.");
+      }),
+    });
+
+    expect(turn.excludeAllergens).toEqual(["peanut"]);
+    expect(
+      turn.toolCalls.some((t) => t.toolName === "add_to_cart" && t.isError),
+    ).toBe(true);
+    const cart = await CartModel.findOne({ userId: user.userId }).lean();
+    expect(cart?.items ?? []).toEqual([]);
+  });
+
+  it("always appends deterministic cart preview text when model omits total or address", async () => {
+    const user = await signup({
+      email: "agent-preview-fallback@test.local",
+      password: "password123",
+      city: "Bengaluru",
+      diet: "veg",
+      allergens: [],
+      address: "100 Indiranagar Main Rd",
+    });
+    const profile = await getProfile(user.userId);
+
+    const emittedDeltas: string[] = [];
+    let step = 0;
+    const turn = await runAgentTurn({
+      userId: user.userId,
+      profile,
+      userMessage: "order D0001 and show preview",
+      mcpUrl: "http://localhost:3000/mcp",
+      ip: "1.1.1.14",
+      now: OPEN_DAY_IST,
+      fetchFn: routeMcpFetch,
+      onEvent: (event) => {
+        if (event.type === "text_delta") emittedDeltas.push(event.text);
+      },
+      modelCandidates: fakeCandidate(async () => {
+        step += 1;
+        if (step === 1) return toolCallResult("pf1", "add_to_cart", { dish_id: "D0001" });
+        if (step === 2) return toolCallResult("pf2", "preview_order", {});
+        // Model lazily forgets to include items, total, address, and ETA.
+        return textResult("Ready to order!");
+      }),
+    });
+
+    expect(turn.pendingConfirmation?.total).toBe(343);
+    expect(turn.reply).toContain("₹343");
+    expect(turn.reply).toContain("100 Indiranagar Main Rd");
+    expect(turn.reply).toContain("Reply **yes**");
+    expect(emittedDeltas.join("")).toContain("₹343");
+  });
 });

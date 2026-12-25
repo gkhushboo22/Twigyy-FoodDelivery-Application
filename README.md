@@ -37,7 +37,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 | `MONGODB_URI` | MongoDB connection string (Atlas M0 free cluster recommended) |
 | `SESSION_SECRET` | Random secret string, at least 32 characters (for HS256 JWT cookies) |
 | `APP_URL` | Public origin URL, e.g. `http://localhost:3000` or your Vercel URL |
-| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 59 tests without touching your app DB |
+| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 61 tests without touching your app DB |
 | `GEMINI_API_KEY` | *(Pick any ONE LLM key)* Google AI Studio free tier (`gemini-3.5-flash-lite`) |
 | `GROQ_API_KEY` | *(Optional)* Groq free tier (`openai/gpt-oss-120b`) |
 | `OPENROUTER_API_KEY` | *(Optional)* OpenRouter free models |
@@ -177,7 +177,7 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | Auth, profile, revocable bearer tokens, TTL rate limits | Done | `bcryptjs`, `jose` HS256 cookie, `getUserIdFromBearer()` |
 | `POST /api/eval/token` exact contract | Done | Defaults `budget` to 500; rejects unknown city/diet with 400 |
 | Plain UI pages (`/signup`, `/login`, `/profile`) | Done | Minimal signup (email/password/city); internal token UI hidden |
-| Unit, integration, API, MCP & agent tests | Done | **59 tests** across 10 files passing on Atlas (`TEST_MONGODB_URI`, 0 skipped) |
+| Unit, integration, API, MCP & agent tests | Done | **61 tests** across 10 files passing on Atlas (`TEST_MONGODB_URI`, 0 skipped) |
 | Live Atlas seeding & Vercel deployment | Done | Live at `https://twigyy-food-delivery-application.vercel.app` (Mumbai `bom1` / Atlas `ap-south-1`) |
 | MCP server (`/mcp`, 8 tools, CORS, smoke script) | Done | `mcp-handler` v2 + `@modelcontextprotocol/server` v2; stateless bearer auth (exact 8 tools) |
 | Live MCP smoke test on deployed URL | Done | `npm run mcp:smoke -- https://twigyy-food-delivery-application.vercel.app` passed all checks (401, 8 tools, `D0010` trap, full order + cancel flow) |
