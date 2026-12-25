@@ -115,6 +115,7 @@ export interface ProfileData {
   address: string;
   lat: number;
   lng: number;
+  profileCompleted: boolean;
 }
 
 export interface CartItemView {

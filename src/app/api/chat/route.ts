@@ -13,7 +13,7 @@ import {
 } from "@/app/mcp/route";
 import { connectToDatabase } from "@/db/client";
 import { getProfile } from "@/domain/auth";
-import { toPublicError } from "@/domain/errors";
+import { AppError, toPublicError } from "@/domain/errors";
 import { parseOrThrow } from "@/domain/validation";
 import {
   errorResponse,
@@ -81,6 +81,12 @@ export async function POST(request: NextRequest): Promise<Response> {
     message = input.message;
     conversationId = input.conversationId ?? undefined;
     profile = await getProfile(userId);
+    if (!profile.profileCompleted) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Please complete your profile (city, diet, allergens, budget, and delivery address) before ordering with Genie.",
+      );
+    }
   } catch (error: unknown) {
     return errorResponse(error);
   }

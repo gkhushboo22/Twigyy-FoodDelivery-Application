@@ -11,6 +11,7 @@ export interface ProfileDoc {
   address: string;
   lat: number;
   lng: number;
+  profileCompleted?: boolean;
 }
 
 const profileSchema = new Schema<ProfileDoc>(
@@ -20,9 +21,10 @@ const profileSchema = new Schema<ProfileDoc>(
     allergens: { type: [String], required: true, default: [] },
     budget: { type: Number, required: true, min: 1 },
     city: { type: String, required: true, enum: CITIES },
-    address: { type: String, required: true, default: "" },
+    address: { type: String, default: "" },
     lat: { type: Number, required: true },
     lng: { type: Number, required: true },
+    profileCompleted: { type: Boolean, required: true, default: true },
   },
   { collection: "profiles", versionKey: false },
 );

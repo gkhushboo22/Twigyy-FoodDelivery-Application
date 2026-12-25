@@ -17,6 +17,9 @@ export default function SignupPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [city, setCity] = useState<(typeof CITIES)[number]>("Bengaluru");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -24,6 +27,17 @@ export default function SignupPage() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+
+    if (password.length <= 8) {
+      setError("Password must be more than 8 characters.");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -46,7 +60,7 @@ export default function SignupPage() {
         return;
       }
 
-      router.push("/chat?welcome=1");
+      router.push("/profile?setup=1");
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
@@ -59,8 +73,8 @@ export default function SignupPage() {
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
       <h1 className="text-2xl font-semibold">Create account</h1>
       <p className="mt-1 text-sm text-neutral-600">
-        Sign up with your email, password, and city. You can set your food
-        preferences and delivery address in your profile afterwards.
+        Sign up with your email, password, and city. Next, you&apos;ll complete
+        your diet, allergens, budget, and delivery address before ordering.
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
@@ -76,15 +90,51 @@ export default function SignupPage() {
         </label>
 
         <label className="flex flex-col gap-1 text-sm">
-          Password (at least 8 characters)
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="rounded-md border border-neutral-300 bg-white px-3 py-2"
-          />
+          Password (more than 8 characters)
+          <div className="relative">
+            <input
+              type={showPassword ? "text" : "password"}
+              required
+              minLength={9}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 pr-16"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm">
+          Confirm password
+          <div className="relative">
+            <input
+              type={showConfirmPassword ? "text" : "password"}
+              required
+              minLength={9}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 pr-16"
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirmPassword((prev) => !prev)}
+              aria-label={
+                showConfirmPassword
+                  ? "Hide confirm password"
+                  : "Show confirm password"
+              }
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              {showConfirmPassword ? "Hide" : "Show"}
+            </button>
+          </div>
         </label>
 
         <label className="flex flex-col gap-1 text-sm">

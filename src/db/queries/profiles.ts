@@ -22,6 +22,7 @@ export async function upsertProfile(data: {
   address: string;
   lat: number;
   lng: number;
+  profileCompleted?: boolean;
 }): Promise<ProfileDoc> {
   const doc = await ProfileModel.findOneAndUpdate(
     { userId: data.userId },
@@ -34,6 +35,9 @@ export async function upsertProfile(data: {
         address: data.address,
         lat: data.lat,
         lng: data.lng,
+        ...(data.profileCompleted !== undefined
+          ? { profileCompleted: data.profileCompleted }
+          : {}),
       },
     },
     { upsert: true, returnDocument: "after", runValidators: true },

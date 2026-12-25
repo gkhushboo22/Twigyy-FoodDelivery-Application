@@ -178,15 +178,17 @@ export async function signup(
   }
 
   const userId = userDoc._id.toString();
+  const isCompletedSignup = input.diet !== undefined;
   const profileDoc = await upsertProfile({
     userId,
     diet: input.diet ?? "veg",
     allergens: normalizeAllergenList(input.allergens ?? []),
     budget: input.budget ?? 500,
     city,
-    address: input.address ?? `${city} city centre`,
+    address: input.address ?? (isCompletedSignup ? `${city} city centre` : ""),
     lat: coords.lat,
     lng: coords.lng,
+    profileCompleted: isCompletedSignup,
   });
 
   const sessionToken = await signSessionJwt(userId);
@@ -258,6 +260,15 @@ export async function updateProfile(
     nextCoords = { lat: existing.lat, lng: existing.lng };
   }
 
+  const nextAddress = (input.address ?? existing.address).trim();
+  const wasCompleted = existing.profileCompleted !== false;
+  if (!wasCompleted && !nextAddress) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Please enter your delivery address to complete your profile.",
+    );
+  }
+
   const updated = await upsertProfile({
     userId,
     diet: input.diet ?? existing.diet,
@@ -267,9 +278,10 @@ export async function updateProfile(
         : existing.allergens,
     budget: input.budget ?? existing.budget,
     city: nextCity,
-    address: input.address ?? existing.address,
+    address: nextAddress,
     lat: nextCoords.lat,
     lng: nextCoords.lng,
+    profileCompleted: wasCompleted || nextAddress.length > 0,
   });
 
   return toProfileData(updated);
@@ -370,6 +382,7 @@ export async function createEvalToken(
     address: `${city} city centre`,
     lat: coords.lat,
     lng: coords.lng,
+    profileCompleted: true,
   });
 
   const rawToken = generateBearerToken();

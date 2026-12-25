@@ -72,6 +72,7 @@ export function toProfileData(doc: ProfileDoc): ProfileData {
     address: doc.address,
     lat: doc.lat,
     lng: doc.lng,
+    profileCompleted: doc.profileCompleted !== false,
   };
 }
 

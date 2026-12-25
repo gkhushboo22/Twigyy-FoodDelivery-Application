@@ -8,6 +8,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -30,6 +31,18 @@ export default function LoginPage() {
       if (!response.ok) {
         setError(data.error?.message ?? "Login failed.");
         return;
+      }
+
+      const profileRes = await fetch("/api/profile");
+      if (profileRes.ok) {
+        const profile = (await profileRes.json()) as {
+          profileCompleted?: boolean;
+        };
+        if (profile.profileCompleted === false) {
+          router.push("/profile?setup=1");
+          router.refresh();
+          return;
+        }
       }
 
       router.push("/chat");
@@ -62,13 +75,23 @@ export default function LoginPage() {
 
         <label className="flex flex-col gap-1 text-sm">
           Password
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="rounded-md border border-neutral-300 bg-white px-3 py-2"
-          />
+          <div className="relative">
+            <input
+              type={showPassword ? "text" : "password"}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 pr-16"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
         </label>
 
         {error ? (

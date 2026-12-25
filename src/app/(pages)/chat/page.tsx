@@ -27,7 +27,6 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
   const [profile, setProfile] = useState<ChatProfileSummary | null>(null);
-  const [showWelcome, setShowWelcome] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [showHistoryMobile, setShowHistoryMobile] = useState(false);
@@ -56,9 +55,6 @@ export default function ChatPage() {
 
   useEffect(() => {
     let active = true;
-    const isWelcome =
-      typeof window !== "undefined" &&
-      new URLSearchParams(window.location.search).get("welcome") === "1";
 
     async function load() {
       try {
@@ -79,12 +75,15 @@ export default function ChatPage() {
           return;
         }
 
-        if (isWelcome) {
-          setShowWelcome(true);
-        }
-
         if (profileRes.ok) {
-          setProfile((await profileRes.json()) as ChatProfileSummary);
+          const loadedProfile = (await profileRes.json()) as ChatProfileSummary & {
+            profileCompleted?: boolean;
+          };
+          if (loadedProfile.profileCompleted === false) {
+            router.replace("/profile?setup=1");
+            return;
+          }
+          setProfile(loadedProfile);
         }
 
         if (cartRes.ok) {
@@ -481,26 +480,6 @@ export default function ChatPage() {
                 Add delivery address
               </Link>
             ) : null}
-          </div>
-        ) : null}
-
-        {showWelcome ? (
-          <div className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
-            <span>
-              Welcome! Genie is personalized to your city and default preferences
-              above. Update your diet, allergens, or address in{" "}
-              <Link href="/profile" className="font-medium underline">
-                Profile
-              </Link>{" "}
-              anytime.
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowWelcome(false)}
-              className="text-neutral-500 hover:text-neutral-900"
-            >
-              Dismiss
-            </button>
           </div>
         ) : null}
       </header>

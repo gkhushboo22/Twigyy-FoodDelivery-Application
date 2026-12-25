@@ -23,15 +23,18 @@ interface ProfileState {
   address: string;
   lat: number;
   lng: number;
+  profileCompleted?: boolean;
 }
 
 export default function ProfilePage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
-  const [diet, setDiet] = useState<(typeof DIETS)[number]>("veg");
+  const [isSetupMode, setIsSetupMode] = useState(false);
+  const [diet, setDiet] = useState<(typeof DIETS)[number] | "">("");
   const [allergens, setAllergens] = useState("");
-  const [budget, setBudget] = useState("500");
+  const [noAllergiesConfirmed, setNoAllergiesConfirmed] = useState(false);
+  const [budget, setBudget] = useState("");
   const [city, setCity] = useState<(typeof CITIES)[number]>("Bengaluru");
   const [address, setAddress] = useState("");
   const [lat, setLat] = useState("");
@@ -62,13 +65,26 @@ export default function ProfilePage() {
         }
 
         const profile = (await profileRes.json()) as ProfileState;
-        setDiet(profile.diet);
-        setAllergens(profile.allergens.join(", "));
-        setBudget(String(profile.budget));
+        const needsSetup = profile.profileCompleted === false;
+        setIsSetupMode(needsSetup);
         setCity(profile.city);
-        setAddress(profile.address);
         setLat(String(profile.lat));
         setLng(String(profile.lng));
+
+        if (needsSetup) {
+          // Do not pre-fill silent defaults on first-time setup.
+          setDiet("");
+          setAllergens("");
+          setNoAllergiesConfirmed(false);
+          setBudget("");
+          setAddress("");
+        } else {
+          setDiet(profile.diet);
+          setAllergens(profile.allergens.join(", "));
+          setNoAllergiesConfirmed(profile.allergens.length === 0);
+          setBudget(String(profile.budget));
+          setAddress(profile.address);
+        }
       } catch {
         if (active) setError("Network error while loading profile.");
       } finally {
@@ -93,12 +109,35 @@ export default function ProfilePage() {
         .map((item) => item.trim())
         .filter((item) => item.length > 0);
 
+      if (!diet) {
+        setError("Please select your diet.");
+        return;
+      }
+
+      if (allergenList.length === 0 && !noAllergiesConfirmed) {
+        setError(
+          'Please enter your allergens or check "I have no food allergies".',
+        );
+        return;
+      }
+
+      const parsedBudget = Number(budget);
+      if (!Number.isInteger(parsedBudget) || parsedBudget < 1) {
+        setError("Please enter a valid default budget in rupees (whole number).");
+        return;
+      }
+
+      if (!address.trim()) {
+        setError("Please enter your delivery address.");
+        return;
+      }
+
       const payload: Record<string, unknown> = {
         diet,
         allergens: allergenList,
-        budget: Number(budget),
+        budget: parsedBudget,
         city,
-        address,
+        address: address.trim(),
       };
       if (lat.trim() !== "" && lng.trim() !== "") {
         payload.lat = Number(lat);
@@ -121,8 +160,17 @@ export default function ProfilePage() {
       }
 
       setAllergens(data.allergens.join(", "));
+      setNoAllergiesConfirmed(data.allergens.length === 0);
       setLat(String(data.lat));
       setLng(String(data.lng));
+
+      if (isSetupMode) {
+        setIsSetupMode(false);
+        router.push("/chat");
+        router.refresh();
+        return;
+      }
+
       setStatusMessage("Profile saved.");
     } catch {
       setError("Network error while saving profile.");
@@ -174,18 +222,24 @@ export default function ProfilePage() {
     <main className="mx-auto flex max-w-2xl flex-col gap-8 px-6 py-12">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">Profile</h1>
+          <h1 className="text-2xl font-semibold">
+            {isSetupMode ? "Complete your profile" : "Profile"}
+          </h1>
           <p className="text-sm text-neutral-600">
-            Update your food preferences, budget, and delivery address.
+            {isSetupMode
+              ? "Fill in your diet, allergies, default budget, and delivery address before ordering with Genie."
+              : "Update your food preferences, default budget, and delivery address."}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link
-            href="/chat"
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
-          >
-            Open Genie Chat
-          </Link>
+          {!isSetupMode ? (
+            <Link
+              href="/chat"
+              className="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-800"
+            >
+              Open Genie Chat
+            </Link>
+          ) : null}
           <button
             type="button"
             onClick={handleLogout}
@@ -195,6 +249,13 @@ export default function ProfilePage() {
           </button>
         </div>
       </div>
+
+      {isSetupMode ? (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Required before ordering: there are no default diet or allergy
+          assumptions. Please fill every field below to unlock Genie.
+        </div>
+      ) : null}
 
       <form
         onSubmit={handleSave}
@@ -226,12 +287,16 @@ export default function ProfilePage() {
           <label className="flex flex-col gap-1 text-sm">
             Diet
             <select
+              required
               value={diet}
               onChange={(e) =>
-                setDiet(e.target.value as (typeof DIETS)[number])
+                setDiet(e.target.value as (typeof DIETS)[number] | "")
               }
               className="rounded-md border border-neutral-300 px-3 py-2"
             >
+              <option value="" disabled>
+                Select your diet...
+              </option>
               {DIETS.map((option) => (
                 <option key={option} value={option}>
                   {option}
@@ -241,24 +306,47 @@ export default function ProfilePage() {
           </label>
         </div>
 
-        <label className="flex flex-col gap-1 text-sm">
-          Allergens (comma-separated)
-          <input
-            type="text"
-            placeholder="e.g. peanut, nuts, milk, fish"
-            value={allergens}
-            onChange={(e) => setAllergens(e.target.value)}
-            className="rounded-md border border-neutral-300 px-3 py-2"
-          />
-        </label>
+        <div className="flex flex-col gap-2 text-sm">
+          <label className="flex flex-col gap-1">
+            Allergens (comma-separated)
+            <input
+              type="text"
+              placeholder="e.g. peanut, nuts, milk, fish"
+              value={allergens}
+              disabled={noAllergiesConfirmed}
+              onChange={(e) => {
+                setAllergens(e.target.value);
+                if (e.target.value.trim().length > 0) {
+                  setNoAllergiesConfirmed(false);
+                }
+              }}
+              className="rounded-md border border-neutral-300 px-3 py-2 disabled:bg-neutral-100"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-xs text-neutral-700">
+            <input
+              type="checkbox"
+              checked={noAllergiesConfirmed}
+              onChange={(e) => {
+                setNoAllergiesConfirmed(e.target.checked);
+                if (e.target.checked) {
+                  setAllergens("");
+                }
+              }}
+            />
+            I have no food allergies
+          </label>
+        </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <label className="flex flex-col gap-1 text-sm">
-            Budget (₹)
+            Default budget (₹)
             <input
               type="number"
               min={1}
+              step={1}
               required
+              placeholder="e.g. 500"
               value={budget}
               onChange={(e) => setBudget(e.target.value)}
               className="rounded-md border border-neutral-300 px-3 py-2"
@@ -292,6 +380,8 @@ export default function ProfilePage() {
           Delivery address
           <input
             type="text"
+            required
+            placeholder="Flat, street, landmark, area"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             className="rounded-md border border-neutral-300 px-3 py-2"
@@ -315,7 +405,11 @@ export default function ProfilePage() {
           disabled={saving}
           className="self-start rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-60"
         >
-          {saving ? "Saving..." : "Save profile"}
+          {saving
+            ? "Saving..."
+            : isSetupMode
+              ? "Save & start ordering"
+              : "Save profile"}
         </button>
       </form>
     </main>

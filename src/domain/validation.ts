@@ -32,7 +32,10 @@ export const placeOrderSchema = z.strictObject({
 
 export const signupSchema = z.strictObject({
   email: z.email().trim().max(254),
-  password: z.string().min(8, "Password must be at least 8 characters.").max(128),
+  password: z
+    .string()
+    .min(9, "Password must be more than 8 characters.")
+    .max(128),
   diet: z.enum(DIETS).optional(),
   allergens: allergenListSchema.optional(),
   budget: z.number().int().positive().max(100_000).optional(),

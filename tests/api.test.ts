@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import restaurantsJson from "../data/restaurants.json";
 import { POST as loginRoute } from "@/app/api/auth/login/route";
+import { POST as signupRoute } from "@/app/api/auth/signup/route";
+import { POST as chatRoute } from "@/app/api/chat/route";
+import { GET as getProfileRoute, PATCH as patchProfileRoute } from "@/app/api/profile/route";
 import { POST as evalTokenRoute } from "@/app/api/eval/token/route";
 import { GET as healthRoute } from "@/app/api/health/route";
 import { GET as menuRoute } from "@/app/api/restaurants/[id]/menu/route";
@@ -258,5 +261,86 @@ describe("REST API routes", () => {
     const streamText = await sseRes.text();
     expect(streamText).toContain("event: status");
     expect(streamText).toContain('"status":"CANCELLED"');
+  });
+
+  it("requires completing profile before using /api/chat on minimal signup", async () => {
+    const shortPasswordRes = await signupRoute(
+      jsonRequest("http://localhost:3000/api/auth/signup", "POST", {
+        email: "short-pw@test.local",
+        password: "12345678",
+        city: "Bengaluru",
+      }),
+    );
+    expect(shortPasswordRes.status).toBe(400);
+
+    const signupRes = await signupRoute(
+      jsonRequest("http://localhost:3000/api/auth/signup", "POST", {
+        email: "incomplete-user@test.local",
+        password: "password123",
+        city: "Bengaluru",
+      }),
+    );
+    expect(signupRes.status).toBe(201);
+    const setCookie = signupRes.headers.get("set-cookie") ?? "";
+    const cookieHeader = setCookie.split(";")[0] ?? "";
+    const headers = { cookie: cookieHeader };
+
+    const profileBeforeRes = await getProfileRoute(
+      new NextRequest("http://localhost:3000/api/profile", { headers }),
+    );
+    expect(profileBeforeRes.status).toBe(200);
+    const profileBefore = (await profileBeforeRes.json()) as {
+      profileCompleted: boolean;
+      address: string;
+    };
+    expect(profileBefore.profileCompleted).toBe(false);
+    expect(profileBefore.address).toBe("");
+
+    // Chat is blocked server-side until profile is completed.
+    const blockedChat = await chatRoute(
+      jsonRequest(
+        "http://localhost:3000/api/chat",
+        "POST",
+        { message: "order lunch" },
+        headers,
+      ),
+    );
+    expect(blockedChat.status).toBe(400);
+
+    // Saving without an address while incomplete fails validation.
+    const badPatch = await patchProfileRoute(
+      jsonRequest(
+        "http://localhost:3000/api/profile",
+        "PATCH",
+        { diet: "jain", allergens: ["peanut"], budget: 400, address: "   " },
+        headers,
+      ),
+    );
+    expect(badPatch.status).toBe(400);
+
+    // Completing all fields unlocks the profile.
+    const okPatch = await patchProfileRoute(
+      jsonRequest(
+        "http://localhost:3000/api/profile",
+        "PATCH",
+        {
+          diet: "jain",
+          allergens: ["peanut"],
+          budget: 400,
+          city: "Bengaluru",
+          address: "12 MG Road, Bengaluru",
+        },
+        headers,
+      ),
+    );
+    expect(okPatch.status).toBe(200);
+    const profileAfter = (await okPatch.json()) as {
+      profileCompleted: boolean;
+      diet: string;
+      address: string;
+    };
+    expect(profileAfter.profileCompleted).toBe(true);
+    expect(profileAfter.diet).toBe("jain");
+    expect(profileAfter.address).toBe("12 MG Road, Bengaluru");
   });
 });
