@@ -35,6 +35,10 @@ describe("chat allergy and price limit extractor (pure)", () => {
 
     expect(extractChatExclusions("no thanks, no rush, no problem")).toEqual([]);
     expect(extractChatExclusions("I am vegetarian")).toEqual([]);
+    // Over-blocking prevention: exclusion signal in one clause must not scan unrelated dishes.
+    expect(extractChatExclusions("egg fried rice, no hurry")).toEqual([]);
+    expect(extractChatExclusions("paneer tikka, no onion")).toEqual([]);
+    expect(extractChatExclusions("paneer tikka, no peanuts")).toEqual(["peanut"]);
   });
 
   it("handles real-world English and Hinglish allergy phrasings accurately", () => {
@@ -60,6 +64,10 @@ describe("chat allergy and price limit extractor (pure)", () => {
       "peanut",
       "tree_nut",
     ]);
+    expect(extractChatExclusions("peanuts make me very sick")).toEqual([
+      "peanut",
+    ]);
+    expect(extractChatExclusions("milk gives me a rash")).toEqual(["dairy"]);
   });
 
   it("flags an allergy signal with no recognized allergen so Genie asks first", () => {
@@ -116,6 +124,10 @@ describe("chat allergy and price limit extractor (pure)", () => {
     expect(extractChatDiet("eggetarian options")).toBe("eggetarian");
     expect(extractChatDiet("I want non-veg biryani")).toBeNull();
     expect(extractChatDiet("not vegetarian today")).toBeNull();
+    // Third-party food must not change the user's own chat diet.
+    expect(extractChatDiet("a veg dosa for my friend")).toBeNull();
+    expect(extractChatDiet("jain thali for my colleague")).toBeNull();
+    expect(extractChatDiet("a veg dosa for my friend, I'm jain")).toBe("jain");
 
     expect(stricterDiet("nonveg", "veg")).toBe("veg");
     expect(stricterDiet("veg", "jain")).toBe("jain");

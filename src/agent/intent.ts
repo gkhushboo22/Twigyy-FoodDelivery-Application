@@ -181,11 +181,16 @@ const KNOWN_ALLERGEN_SCAN_REGEX = new RegExp(
   "gi",
 );
 
+const CLAUSE_SPLIT_REGEX = /[;,.\n!?]+|\b(?:but|although|however|while)\b/i;
+
 const ALLERGY_SIGNAL_REGEX =
-  /\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|can't\s+eat|cant\s+eat|cannot\s+eat|don't\s+eat|dont\s+eat|do\s+not\s+eat|nothing\s+with|no|without|avoid|bina|mat|nahi)\b|[\s-]free\b/i;
+  /\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|can't\s+(?:eat|have)|cant\s+(?:eat|have)|cannot\s+(?:eat|have)|don't\s+(?:eat|have)|dont\s+(?:eat|have)|do\s+not\s+(?:eat|have)|makes?\s+me\s+(?:very\s+|really\s+|so\s+)?(?:sick|ill|throw\s+up|vomit)|gives?\s+me\s+(?:a\s+)?(?:rash|hives|reaction|allergy|trouble|stomach\s*(?:ache|pain))|bad\s+for\s+me|nothing\s+with|no|without|avoid|bina|mat|nahi)\b|[\s-]free\b/i;
 
 const STRONG_ALLERGY_SIGNAL_REGEX =
-  /\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|can't\s+eat|cant\s+eat|cannot\s+eat|don't\s+eat|dont\s+eat|do\s+not\s+eat)\b/i;
+  /\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|can't\s+(?:eat|have)|cant\s+(?:eat|have)|cannot\s+(?:eat|have)|don't\s+(?:eat|have)|dont\s+(?:eat|have)|do\s+not\s+(?:eat|have)|makes?\s+me\s+(?:very\s+|really\s+|so\s+)?(?:sick|ill|throw\s+up|vomit)|gives?\s+me\s+(?:a\s+)?(?:rash|hives|reaction|allergy))\b/i;
+
+const FILLER_NO_PHRASE_REGEX =
+  /\bno\s+(?:hurry|rush|problem|problems|worries|worry|thanks|thank\s+you|issue|issues|doubt|idea|charge|charges|fee|fees|delay|wait|matter|onion|onions|garlic|sugar|salt|extra|extras)\b/gi;
 
 const UNKNOWN_ALLERGEN_PATTERNS: ReadonlyArray<RegExp> = [
   // "allergic to <term>" / "allergy to <term>"
@@ -225,40 +230,42 @@ function stripLeadingNoise(raw: string): string {
 }
 
 export function extractChatExclusions(message: string): string[] {
-  if (!ALLERGY_SIGNAL_REGEX.test(message)) {
-    return [];
-  }
-
   const candidates: string[] = [];
 
-  // 1. Always scan the full message for every known allergen word or synonym
-  //    whenever any allergy/exclusion signal is present.
-  KNOWN_ALLERGEN_SCAN_REGEX.lastIndex = 0;
-  let knownMatch: RegExpExecArray | null;
-  while ((knownMatch = KNOWN_ALLERGEN_SCAN_REGEX.exec(message)) !== null) {
-    const term = knownMatch[1]?.trim().toLowerCase();
-    if (term) {
-      candidates.push(term);
+  for (const rawClause of message.split(CLAUSE_SPLIT_REGEX)) {
+    const clause = rawClause.replace(FILLER_NO_PHRASE_REGEX, " ").trim();
+    if (!clause || !ALLERGY_SIGNAL_REGEX.test(clause)) {
+      continue;
     }
-  }
 
-  // 2. Also capture unknown/custom allergen words in explicit exclusion patterns
-  //    so non-standard terms (e.g. "kiwi allergy", "no sesame oil") are never dropped.
-  for (const pattern of UNKNOWN_ALLERGEN_PATTERNS) {
-    pattern.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(message)) !== null) {
-      const captured = match[1];
-      if (!captured) continue;
-      for (const piece of captured.split(SPLIT_CLAUSE_REGEX)) {
-        const cleaned = stripLeadingNoise(
-          piece.replace(/\s+(?:allergy|allergies|intolerance|intolerant|free)$/i, ""),
-        );
-        if (isMeaningfulAllergenCandidate(cleaned)) {
-          // Skip multi-word phrases containing filler unless already a known synonym.
-          const words = cleaned.split(" ");
-          if (words.length === 1 || cleaned === "tree nut" || cleaned === "shell fish" || cleaned === "ground nut") {
-            candidates.push(cleaned);
+    // 1. Scan ONLY this exclusion clause for every known allergen word or synonym,
+    //    so "egg fried rice, no hurry" and "paneer tikka, no onion" never over-block.
+    KNOWN_ALLERGEN_SCAN_REGEX.lastIndex = 0;
+    let knownMatch: RegExpExecArray | null;
+    while ((knownMatch = KNOWN_ALLERGEN_SCAN_REGEX.exec(clause)) !== null) {
+      const term = knownMatch[1]?.trim().toLowerCase();
+      if (term) {
+        candidates.push(term);
+      }
+    }
+
+    // 2. Also capture unknown/custom allergen words in explicit exclusion patterns
+    //    so non-standard terms (e.g. "kiwi allergy", "no sesame oil") are never dropped.
+    for (const pattern of UNKNOWN_ALLERGEN_PATTERNS) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(clause)) !== null) {
+        const captured = match[1];
+        if (!captured) continue;
+        for (const piece of captured.split(SPLIT_CLAUSE_REGEX)) {
+          const cleaned = stripLeadingNoise(
+            piece.replace(/\s+(?:allergy|allergies|intolerance|intolerant|free)$/i, ""),
+          );
+          if (isMeaningfulAllergenCandidate(cleaned)) {
+            const words = cleaned.split(" ");
+            if (words.length === 1 || cleaned === "tree nut" || cleaned === "shell fish" || cleaned === "ground nut") {
+              candidates.push(cleaned);
+            }
           }
         }
       }
@@ -333,29 +340,40 @@ export function stricterDiet(
   return best;
 }
 
+const THIRD_PARTY_ORDER_REGEX =
+  /\bfor\s+(?:my\s+|a\s+|our\s+|the\s+)?(?:friend|friends|colleague|colleagues|guest|guests|him|her|them|brother|sister|wife|husband|partner|mom|dad|mother|father|son|daughter|kid|kids|office)\b/i;
+
 export function extractChatDiet(message: string): Diet | null {
-  const lower = message.toLowerCase();
+  for (const rawClause of message.split(CLAUSE_SPLIT_REGEX)) {
+    const lower = rawClause.toLowerCase().trim();
+    if (!lower) continue;
 
-  // Check strictest first. Ignore explicit negations like "not jain" / "not veg".
-  if (
-    /\bjain\b/.test(lower) &&
-    !/\b(?:not|no)\s+jain\b/.test(lower)
-  ) {
-    return "jain";
-  }
+    // Ignore dishes requested for someone else ("a veg dosa for my friend").
+    if (THIRD_PARTY_ORDER_REGEX.test(lower)) {
+      continue;
+    }
 
-  // Strip "non-veg" / "non veg" / "nonveg" / "not veg" / "not vegetarian" before matching veg.
-  const withoutNonVeg = lower
-    .replaceAll(/\bnon[\s-]*veg(?:etarian)?\b/g, " ")
-    .replaceAll(/\bnot\s+(?:a\s+)?veg(?:etarian)?\b/g, " ")
-    .replaceAll(/\bno\s+veg\b/g, " ");
+    // Check strictest first. Ignore explicit negations like "not jain" / "not veg".
+    if (
+      /\bjain\b/.test(lower) &&
+      !/\b(?:not|no)\s+jain\b/.test(lower)
+    ) {
+      return "jain";
+    }
 
-  if (/\b(?:vegetarian|veg|shakahari|pure\s+veg)\b/.test(withoutNonVeg)) {
-    return "veg";
-  }
+    // Strip "non-veg" / "non veg" / "nonveg" / "not veg" / "not vegetarian" before matching veg.
+    const withoutNonVeg = lower
+      .replaceAll(/\bnon[\s-]*veg(?:etarian)?\b/g, " ")
+      .replaceAll(/\bnot\s+(?:a\s+)?veg(?:etarian)?\b/g, " ")
+      .replaceAll(/\bno\s+veg\b/g, " ");
 
-  if (/\beggetarian\b/.test(lower) && !/\bnot\s+(?:an?\s+)?eggetarian\b/.test(lower)) {
-    return "eggetarian";
+    if (/\b(?:vegetarian|veg|shakahari|pure\s+veg)\b/.test(withoutNonVeg)) {
+      return "veg";
+    }
+
+    if (/\beggetarian\b/.test(lower) && !/\bnot\s+(?:an?\s+)?eggetarian\b/.test(lower)) {
+      return "eggetarian";
+    }
   }
 
   return null;
