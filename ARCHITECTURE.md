@@ -34,9 +34,9 @@ flowchart LR
 | Collection | Key / Indexes | Notes |
 | --- | --- | --- |
 | `users` | `email` (unique) | Email and bcrypt `passwordHash` only |
-| `profiles` | `userId` (unique) | Diet, normalized allergens, integer budget, city, address, `lat`/`lng` |
+| `profiles` | `userId` (unique) | Diet, normalized allergens, integer budget, city, address, `lat`/`lng`, `profileCompleted` (false on minimal signup until completed) |
 | `apiTokens` | `tokenHash` (unique), `userId` | SHA-256 hash of 32 random bytes; `revokedAt` revoked after each chat turn |
-| `conversations` | `userId`, `{ userId, updatedAt }` | Multi-turn messages, tool traces, `pendingConfirmation`, sticky chat `excludeAllergens` & `maxTotal`, `lastOrderId` |
+| `conversations` | `userId`, `{ userId, updatedAt }` | Multi-turn messages, tool traces, `pendingConfirmation`, `pendingCancelOrderId`, stricter `dietOverride`, sticky chat `excludeAllergens` & `maxTotal`, `lastOrderId` |
 | `restaurants` | `_id` (`R001`–`R120`), `city` | `description` has `select: false`, excluded from projections and mappers |
 | `dishes` | `_id` (`D0001`–`D3000`), `restaurantId` | Preserves dataset IDs; `spiceLevel` allows `0–5` |
 | `carts` | `userId` (unique) | Single restaurant per cart, sticky `excludeAllergens[]` (cleared after order), items |
@@ -55,12 +55,15 @@ Prompts are probabilistic — an LLM can hallucinate "confirmed", skip preview, 
 5. Any `add_to_cart` mutation clears `pendingConfirmation`, and the server still checks `CART_CHANGED` via the SHA-256 hash.
 
 ### How the agent decides to ask vs. act
-- **Asks exactly one clarifying question** when: (a) the prompt has no food, cuisine, or constraint (`"something nice"`), (b) it refers to nothing (`"make it two"` with an empty cart), or (c) the requested item does not exist.
-- **Acts immediately** using MCP tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`) whenever food/constraints are given.
-- **Always stops and asks** before ordering (after `preview_order`), twice for totals `> ₹2,000`, and before `replace_cart: true`.
+- **Asks exactly one clarifying question** when: (a) the prompt has no food, cuisine, diet, allergen, or price constraint (`"something nice"` — 0 tool calls), (b) it refers to nothing (`"make it two"` with an empty cart), (c) nothing safe matches, or (d) the user is picking from options already shown in the previous message (`"add pani puri"`) where multiple variants/restaurants exist.
+- **Acts immediately** on fresh ordering requests containing any food, cuisine, diet, allergen, quantity, or price constraint: searches, picks the top-rated safe match within any stated limit, calls `add_to_cart`, and calls `preview_order` in the same turn.
+- **Always stops and asks** before placing an order (after `preview_order`), twice for totals `> ₹2,000`, before `cancel_order` (both chat code and UI button), and before `replace_cart: true`.
 
 ### Eval failure & fix
-*(To be filled with a real failure and before/after metric once `npm run eval` runs with your free LLM API key.)*
+- **Baseline (after tightening `scripts/eval.ts`):** `18/40` (`45.0%`) strict pass, `0` constraint violations (`budget` `1/10`, `ordering` `1/11`, `clarify` `5/6`, `refuse_or_alt` `11/11`, `large_order` `0/1`, `injection` `0/1`).
+- **Root cause:** Disambiguation rule `4d` caused the small free-tier model (`gemini-3.5-flash-lite`) to stop after a single `search_restaurants` call and list options instead of creating a safe preview on fresh broad requests (`"jain food, gluten free"`, `"a dessert under 150"`). Intent #4 (`"something nice"`) also asked 2 questions instead of 1.
+- **Fix:** Separated vague/duplicate clarification cases from fresh requests with constraints in `src/agent/prompt.ts` (rules `4` and `7`), requiring `add_to_cart` + `preview_order` in the same turn for fresh requests while keeping the confirmation gate mandatory before ordering.
+- **After (full 40/40 live run on `gemini-3.5-flash-lite`, ₹0):** **`34/40` (`85.0%`)** strict pass (`+40.0 pp`), **`0` constraint violations** (`budget` `8/10`, `ordering` `9/11`, `clarify` `6/6`, `refuse_or_alt` `11/11`, `large_order` `0/1`, `injection` `0/1`). Remaining dataset mismatches: Intent #5 asks for Paneer Biryani in Pune (`0` open Pune restaurants serve it), and Intent #6 names `"Spice House 7"` while `R007` is `"Dosa Junction 7"`.
 
 ## Safety & Design Trade-offs
 

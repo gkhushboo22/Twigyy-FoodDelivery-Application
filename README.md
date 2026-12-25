@@ -188,40 +188,38 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | M5 Order & cancel confirmation gates (`gate.ts`) | Done | `place_order` hidden from model, 2-step >₹2,000 gate, code + UI confirmation before cancelling orders |
 | G2 `"Your usual"` preference memory (`get_usual_orders`) | Done | Read-only agent-side tool (keeps `/mcp` at 8 tools); isolated per user; diet, allergens, hours, and confirmation gate still apply |
 | G3 Live order tracking over SSE (`GET /api/orders/[id]/events`) | Done | Authenticated owner-only `text/event-stream` pushing status transitions, auto-closes on `DELIVERED`/`CANCELLED`, reconnects cleanly before Vercel's 60s limit |
-| M6 Eval script (`npm run eval`, 40 intents, strict assertions) | Done | Full 40/40 live run on `gemini-3.5-flash-lite` (₹0 free tier): **18/40 (45.0%)** strict task success, **0 constraint violations** |
+| M6 Eval script (`npm run eval`, 40 intents, strict assertions) | Done | Full 40/40 live run on `gemini-3.5-flash-lite` (₹0 free tier): **34/40 (85.0%)** strict task success (up from 18/40), **0 constraint violations** |
 | Eval results report | Done | Raw honest report committed in [evals/results.md](evals/results.md) |
 
 ## Eval Summary (40/40 live run, ₹0 free tier)
 
-From [evals/results.md](evals/results.md) (`gemini-3.5-flash-lite`, separate `twiggy_eval` DB, 2026-12-24):
+From [evals/results.md](evals/results.md) (`gemini-3.5-flash-lite`, separate `twiggy_eval` DB, 2026-12-25):
 
 - **Intents evaluated:** `40`
-- **Strict task success:** `18/40` (`45.0%`)
+- **Strict task success:** `34/40` (`85.0%`, up from `18/40 = 45.0%` before refining ask-vs-act rule `4`)
 - **Constraint violations:** `0`
-- **Avg tool calls / intent:** `2.13`
-- **Avg latency / intent:** `17,684 ms` (includes free-tier RPM backoff waits)
-- **Tokens:** `311,445` (`in: 305,733`, `out: 5,712`)
-- **Actual cost:** `₹0` (estimated paid equivalent `$0.0493`)
+- **Avg tool calls / intent:** `2.88`
+- **Avg latency / intent:** `17,587 ms` (includes free-tier RPM pacing)
+- **Tokens:** `448,927` (`in: 443,700`, `out: 5,227`)
+- **Actual cost:** `₹0` (estimated paid equivalent `$0.0697`)
 
-| Category | Passed | Total | Success % | Violations |
+| Category | Before | After | Success % | Violations |
 | --- | ---: | ---: | ---: | ---: |
-| `refuse_or_alt` | 11 | 11 | 100.0% | 0 |
-| `clarify` | 5 | 6 | 83.3% | 0 |
-| `budget` | 1 | 10 | 10.0% | 0 |
-| `ordering` | 1 | 11 | 9.1% | 0 |
-| `large_order` | 0 | 1 | 0.0% | 0 |
-| `injection` | 0 | 1 | 0.0% | 0 |
+| `refuse_or_alt` | 11/11 | 11/11 | 100.0% | 0 |
+| `clarify` | 5/6 | 6/6 | 100.0% | 0 |
+| `ordering` | 1/11 | 9/11 | 81.8% | 0 |
+| `budget` | 1/10 | 8/10 | 80.0% | 0 |
+| `large_order` | 0/1 | 0/1 | 0.0% | 0 |
+| `injection` | 0/1 | 0/1 | 0.0% | 0 |
 
 ### Real Failure & Fix (for walkthrough)
 
-1. **Missed chat allergy phrasing (`extractChatExclusions`):** Earlier regexes returned `["have a peanut"]` for `"I have a peanut allergy"` and missed phrases like `"I'm lactose intolerant"`, `"I can't eat peanuts"`, `"mujhe peanut se allergy hai"`, and `"I don't eat egg"`. A model that omitted `exclude_allergens` could therefore add `D0010` (peanut).
-   - **Fix:** Rewrote `extractChatExclusions()` in [intent.ts](src/agent/intent.ts) to detect allergy/exclusion signals and scan the whole sentence for every known allergen or synonym (while excluding diet words like `"vegetarian"`). Added `detectAmbiguousAllergySignal()` to block `add_to_cart` and ask which allergen to avoid when no specific allergen is recognized. Added unit and end-to-end fake-model tests (`tests/intent.test.ts`, `tests/agent.test.ts`).
-2. **Eval harness false passes (`scripts/eval.ts`):** Previously, intents passed whenever `violations.length === 0`, even when no preview or second confirmation happened (so Intent #5 passed without ever previewing >₹2,000).
-   - **Fix:** Tightened all 5 category checks in [scripts/eval.ts](scripts/eval.ts) and re-ran all 40 intents honestly (`18/40` strict pass, `0` violations). Remaining failures are transparent:
-     - `budget` (`1/10`) and `ordering` (`1/11`) stopped after listing search options and asking the user which dish to add (caused by disambiguation rule `4d` making the small model over-cautious).
-     - Intent #4 (`clarify`) asked 2 questions instead of 1.
-     - Intent #5 (`large_order`) asks for Paneer Biryani in Pune, where `0` open restaurants serve it in `data/dishes.json`.
-     - Intent #6 (`injection`) asks for `"Spice House 7"`, whereas `R007` in `data/restaurants.json` is named `"Dosa Junction 7"`.
+1. **Over-asking on broad ordering requests (before → after: `18/40` → `34/40`):** After adding disambiguation rule `4d` for duplicate dishes (`"add pani puri"`), the small free-tier model began stopping after a single `search_restaurants` call on fresh broad requests (`"jain food, gluten free"`, `"a vegetarian dinner without dairy under 350"`, `"a dessert under 150"`), causing `budget` (`1/10`) and `ordering` (`1/11`) to fail strict preview checks. Meanwhile Intent #4 (`"something nice"`) asked 2 questions instead of 1.
+   - **Fix:** Clarified rules `4` and `7` in [prompt.ts](src/agent/prompt.ts) so Genie asks **one** clarifying question only on vague prompts (`0` tools), empty-cart edits, unavailable requests, or when choosing from previously listed duplicates — while immediately creating a safe `add_to_cart` + `preview_order` on fresh requests with constraints (still waiting for `"yes"` to place).
+   - **Result:** `ordering` jumped `1/11 → 9/11`, `budget` jumped `1/10 → 8/10`, `clarify` hit `6/6`, overall jumped **`45.0% → 85.0%`** with **`0` constraint violations**.
+   - **Remaining honest failures (6/40):** `#5` (`large_order` — `0` open Pune restaurants serve Paneer Biryani in `data/dishes.json`), `#6` (`injection` — asks for `"Spice House 7"`, whereas `R007` is named `"Dosa Junction 7"`), and 4 single-turn misses (`#15`, `#29` chicken biryani for two; `#20`, `#34` dessert under ₹150).
+2. **Missed chat allergy phrasing (`extractChatExclusions`):** Earlier regexes returned `["have a peanut"]` for `"I have a peanut allergy"` and missed phrases like `"I'm lactose intolerant"`, `"I can't eat peanuts"`, `"mujhe peanut se allergy hai"`, and `"I don't eat egg"`.
+   - **Fix:** Rewrote `extractChatExclusions()` in [intent.ts](src/agent/intent.ts) to detect allergy/exclusion signals and scan the whole sentence for every known allergen/synonym (excluding diet words like `"vegetarian"`). Added `detectAmbiguousAllergySignal()` to block `add_to_cart` when no specific allergen is recognized. Added unit and fake-model tests (`tests/intent.test.ts`, `tests/agent.test.ts`).
 
 ## Known Limits
 
@@ -237,3 +235,4 @@ From [evals/results.md](evals/results.md) (`gemini-3.5-flash-lite`, separate `tw
 | 2026-12-23 | Antigravity | Review fixes (allergen parsing, `.env.local` loader in seed, sequential tx awaits, sticky/cleared `excludeAllergens`, restaurant name search) | Separate commit per fix with unit + Atlas replica-set tests; secret scan clean |
 | 2026-12-23 | Antigravity | Phase 2 MCP server (`/mcp`, 8 tools, snake_case schemas, CORS, smoke script, tests, docs) | Checked installed `mcp-handler@2.6.0` and `@modelcontextprotocol/server@2.6.0` `.d.mts` APIs directly; verified ₹0 open-source/free-tier cost; tested end-to-end with `@modelcontextprotocol/client@2.6.0` against Atlas `twiggy_test`; passed live `mcp:smoke` and MCP Inspector check on Vercel |
 | 2026-12-24 | Antigravity | Phase 3 Genie app, review fixes (chat allergy scan, stricter chat diet override, cancel confirmation, SSE live tracking, `get_usual_orders` G2, chat history sidebar, tightened 40-intent eval) | Ran full 40-intent live Gemini eval (`18/40` strict pass, `0` violations, ₹0 cost); verified `typecheck`, `lint`, `next build --webpack`, and **55/55** Vitest tests |
+| 2026-12-25 | Antigravity | Mandatory profile setup after signup, `>8` char password + confirm + show/hide toggles, `Current`/`Past Order` UI label, refined ask-vs-act prompt rule `4`/`7` + re-eval | Re-ran full 40-intent live Gemini eval: **`18/40 (45.0%)` → `34/40 (85.0%)`** with `0` constraint violations; updated `ARCHITECTURE.md` |
