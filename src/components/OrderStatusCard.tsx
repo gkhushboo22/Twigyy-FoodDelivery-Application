@@ -209,7 +209,9 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
     <div className="rounded-xl border border-neutral-200 bg-white p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold">Latest Order</h3>
+          <h3 className="text-sm font-semibold">
+            {isTerminal ? "Past Order" : "Current Order"}
+          </h3>
           <p className="text-xs text-neutral-500">{summaryText}</p>
         </div>
         <span className={statusBadgeClass(order.status)}>
