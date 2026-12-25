@@ -4,7 +4,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 
 - **Live URL:** https://twigyy-food-delivery-application.vercel.app
 - **MCP Endpoint:** `https://twigyy-food-delivery-application.vercel.app/mcp`
-- **Scope:** Phase 1 (backend), Phase 2 (MCP server), and Phase 3 (Genie AI chat app, code guardrails, and M6 eval harness) are built. Bonus features (voice, Hinglish enhancements, SSE push order tracking) are held until after final verification.
+- **Scope:** Phase 1 (backend), Phase 2 (MCP server), and Phase 3 (Genie AI chat app, code guardrails, M6 evals, G1 streaming tool trace, G2 `"your usual"` memory, and G3 live SSE order tracking) are built and live. Bonus features (voice ordering, group orders, weather/time suggestions) are not yet built.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 | `MONGODB_URI` | MongoDB connection string (Atlas M0 free cluster recommended) |
 | `SESSION_SECRET` | Random secret string, at least 32 characters (for HS256 JWT cookies) |
 | `APP_URL` | Public origin URL, e.g. `http://localhost:3000` or your Vercel URL |
-| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 44 tests without touching your app DB |
+| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 55 tests without touching your app DB |
 | `GEMINI_API_KEY` | *(Pick any ONE LLM key)* Google AI Studio free tier (`gemini-3.5-flash-lite`) |
 | `GROQ_API_KEY` | *(Optional)* Groq free tier (`openai/gpt-oss-120b`) |
 | `OPENROUTER_API_KEY` | *(Optional)* OpenRouter free models |
@@ -102,9 +102,9 @@ Creates a fresh eval token, confirms unauthenticated `401`, verifies all 8 tools
 
 ### MCP Inspector (Manual Verification)
 
-1. Run:
+1. Run (pin `@1.0.9` on Node 22.14; Inspector v2 requires Node 22.23+):
    ```bash
-   npx @modelcontextprotocol/inspector
+   npx @modelcontextprotocol/inspector@1.0.9
    ```
 2. Open the local Inspector URL printed in your terminal.
 3. Choose Transport: **Streamable HTTP**.
