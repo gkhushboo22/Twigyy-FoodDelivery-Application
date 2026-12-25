@@ -15,6 +15,9 @@ import {
 } from "@/components/ChatSidebar";
 import { OrderStatusCard } from "@/components/OrderStatusCard";
 import type { ToolTraceItem } from "@/components/ToolTrace";
+import { MicButton } from "@/components/voice/MicButton";
+import { useSpeechInput } from "@/components/voice/useSpeechInput";
+import { useSpeechOutput } from "@/components/voice/useSpeechOutput";
 
 interface StoredMsg {
   role: "user" | "assistant";
@@ -60,6 +63,18 @@ export default function ChatPage() {
   const [sending, setSending] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const speechOutput = useSpeechOutput();
+  const speechInput = useSpeechInput({
+    lang: "en-IN",
+    onStartListening: () => {
+      speechOutput.stop();
+    },
+    onTranscript: (transcript) => {
+      // Never auto-send: put recognized text into the box so the user checks it first.
+      setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+    },
+  });
 
   const refreshCart = useCallback(async () => {
     const res = await fetch("/api/cart");
@@ -181,6 +196,9 @@ export default function ChatPage() {
     if (!trimmed || sending) return;
 
     setError(null);
+    speechInput.clearError();
+    speechInput.stop();
+    speechOutput.stop();
     setSending(true);
     setInput("");
 
@@ -220,6 +238,8 @@ export default function ChatPage() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let streamedReply = "";
+      let streamFailed = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -261,6 +281,7 @@ export default function ChatPage() {
             void refreshCart();
           } else if (event.type === "text_delta" && event.text) {
             const chunkText = event.text;
+            streamedReply += chunkText;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantMsgId
@@ -287,6 +308,7 @@ export default function ChatPage() {
               })
               .catch(() => {});
           } else if (event.type === "error") {
+            streamFailed = true;
             const friendly =
               event.code === "RATE_LIMITED"
                 ? "Genie is temporarily busy due to free-tier rate limits. Please wait a few seconds and try again."
@@ -301,6 +323,10 @@ export default function ChatPage() {
             );
           }
         }
+      }
+
+      if (!streamFailed && streamedReply.trim()) {
+        speechOutput.speak(streamedReply);
       }
     } catch {
       setError("Network error while talking to Genie.");
@@ -343,6 +369,8 @@ export default function ChatPage() {
   }
 
   function handleNewChat() {
+    speechInput.stop();
+    speechOutput.stop();
     setConversationId(null);
     setMessages([]);
     setChatExclusions([]);
@@ -354,6 +382,8 @@ export default function ChatPage() {
 
   async function handleSelectConversation(id: string) {
     if (sending || switchingChat) return;
+    speechInput.stop();
+    speechOutput.stop();
     setSwitchingChat(true);
     setError(null);
     try {
@@ -422,6 +452,8 @@ export default function ChatPage() {
   }
 
   async function handleLogout() {
+    speechInput.stop();
+    speechOutput.stop();
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
@@ -470,7 +502,19 @@ export default function ChatPage() {
               Natural-language food ordering with live cart and safety guardrails.
             </p>
           </div>
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {speechOutput.supported ? (
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs text-neutral-700 hover:bg-neutral-50">
+                <input
+                  type="checkbox"
+                  checked={speechOutput.enabled}
+                  onChange={(e) => speechOutput.setEnabled(e.target.checked)}
+                />
+                <span>
+                  {speechOutput.speaking ? "Speaking…" : "Read replies aloud"}
+                </span>
+              </label>
+            ) : null}
             <button
               type="button"
               onClick={() => setShowHistoryMobile((prev) => !prev)}
@@ -556,6 +600,12 @@ export default function ChatPage() {
             onPickPrompt={(prompt) => void sendMessage(prompt)}
           />
 
+          {speechInput.error ? (
+            <p className="mx-4 mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              {speechInput.error}
+            </p>
+          ) : null}
+
           {error ? (
             <p className="mx-4 mb-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {error}
@@ -569,10 +619,19 @@ export default function ChatPage() {
             <input
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                if (speechInput.error) speechInput.clearError();
+                setInput(e.target.value);
+              }}
               disabled={sending}
               placeholder='Try "spicy veg under ₹300, no peanuts" or "yes"'
               className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none disabled:opacity-60"
+            />
+            <MicButton
+              supported={speechInput.supported}
+              listening={speechInput.listening}
+              disabled={sending}
+              onToggle={speechInput.toggle}
             />
             <button
               type="submit"

@@ -4,7 +4,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 
 - **Live URL:** https://twigyy-food-delivery-application.vercel.app
 - **MCP Endpoint:** `https://twigyy-food-delivery-application.vercel.app/mcp`
-- **Scope:** Phase 1 (backend), Phase 2 (MCP server), and Phase 3 (Genie AI chat app, code guardrails, M6 evals, G1 streaming tool trace, G2 `"your usual"` memory, and G3 live SSE order tracking) are built and live. Bonus features (voice ordering, group orders, weather/time suggestions) are not yet built.
+- **Scope:** Phase 1 (backend), Phase 2 (MCP server), and Phase 3 (Genie AI chat app, code guardrails, M6 evals, G1 streaming tool trace, G2 `"your usual"` memory, G3 live SSE order tracking, and Bonus voice ordering) are built and live. Group orders and weather/time suggestions are not built.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ TypeScript backend and remote **Streamable HTTP MCP server** for the Twiggy food
 | `MONGODB_URI` | MongoDB connection string (Atlas M0 free cluster recommended) |
 | `SESSION_SECRET` | Random secret string, at least 32 characters (for HS256 JWT cookies) |
 | `APP_URL` | Public origin URL, e.g. `http://localhost:3000` or your Vercel URL |
-| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 55 tests without touching your app DB |
+| `TEST_MONGODB_URI` | *(Local tests only)* Dedicated test DB (e.g. `.../twiggy_vitest`) so `npm test` runs all 59 tests without touching your app DB |
 | `GEMINI_API_KEY` | *(Pick any ONE LLM key)* Google AI Studio free tier (`gemini-3.5-flash-lite`) |
 | `GROQ_API_KEY` | *(Optional)* Groq free tier (`openai/gpt-oss-120b`) |
 | `OPENROUTER_API_KEY` | *(Optional)* OpenRouter free models |
@@ -177,7 +177,7 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | Auth, profile, revocable bearer tokens, TTL rate limits | Done | `bcryptjs`, `jose` HS256 cookie, `getUserIdFromBearer()` |
 | `POST /api/eval/token` exact contract | Done | Defaults `budget` to 500; rejects unknown city/diet with 400 |
 | Plain UI pages (`/signup`, `/login`, `/profile`) | Done | Minimal signup (email/password/city); internal token UI hidden |
-| Unit, integration, API, MCP & agent tests | Done | **55 tests** across 9 files passing on Atlas (`TEST_MONGODB_URI`, 0 skipped) |
+| Unit, integration, API, MCP & agent tests | Done | **59 tests** across 10 files passing on Atlas (`TEST_MONGODB_URI`, 0 skipped) |
 | Live Atlas seeding & Vercel deployment | Done | Live at `https://twigyy-food-delivery-application.vercel.app` (Mumbai `bom1` / Atlas `ap-south-1`) |
 | MCP server (`/mcp`, 8 tools, CORS, smoke script) | Done | `mcp-handler` v2 + `@modelcontextprotocol/server` v2; stateless bearer auth (exact 8 tools) |
 | Live MCP smoke test on deployed URL | Done | `npm run mcp:smoke -- https://twigyy-food-delivery-application.vercel.app` passed all checks (401, 8 tools, `D0010` trap, full order + cancel flow) |
@@ -188,6 +188,7 @@ On Windows machines where `mongodb-memory-server` is blocked by Application Cont
 | M5 Order & cancel confirmation gates (`gate.ts`) | Done | `place_order` hidden from model, 2-step >₹2,000 gate, code + UI confirmation before cancelling orders |
 | G2 `"Your usual"` preference memory (`get_usual_orders`) | Done | Read-only agent-side tool (keeps `/mcp` at 8 tools); isolated per user; diet, allergens, hours, and confirmation gate still apply |
 | G3 Live order tracking over SSE (`GET /api/orders/[id]/events`) | Done | Authenticated owner-only `text/event-stream` pushing status transitions, auto-closes on `DELIVERED`/`CANCELLED`, reconnects cleanly before Vercel's 60s limit |
+| Voice ordering (Bonus, Web Speech API) | Done | Speech-in (`en-IN`, never auto-sends) and optional speech-out (`Read replies aloud`, off by default, strips markdown & reads `₹` as rupees). Works in **Chrome and Edge**; the browser may send audio to its own speech service (Twiggy never stores or logs audio) |
 | M6 Eval script (`npm run eval`, 40 intents, strict assertions) | Done | Full 40/40 live run on `gemini-3.5-flash-lite` (₹0 free tier): **34/40 (85.0%)** strict task success (up from 18/40), **0 constraint violations** |
 | Eval results report | Done | Raw honest report committed in [evals/results.md](evals/results.md) |
 
