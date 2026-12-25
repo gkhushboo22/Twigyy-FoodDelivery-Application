@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface OrderState {
   id: string;
@@ -10,6 +10,12 @@ interface OrderState {
   address: string;
   placedAt: string;
   cancelledAt: string | null;
+  items?: Array<{
+    dishId: string;
+    name: string;
+    price: number;
+    quantity: number;
+  }>;
   timeline: Array<{
     status: string;
     at: string;
@@ -41,13 +47,24 @@ function statusBadgeClass(status: string): string {
   return "rounded-full bg-neutral-900 px-2.5 py-0.5 text-xs font-medium text-white";
 }
 
-export function OrderStatusCard({ orderId }: { orderId: string }) {
+export function OrderStatusCard({
+  orderId,
+  onTerminal,
+}: {
+  orderId: string;
+  onTerminal?: () => void;
+}) {
   const [order, setOrder] = useState<OrderState | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [error, setError] = useState<string | null>(null);
   const [liveConnected, setLiveConnected] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const onTerminalRef = useRef(onTerminal);
+
+  useEffect(() => {
+    onTerminalRef.current = onTerminal;
+  }, [onTerminal]);
 
   useEffect(() => {
     let active = true;
@@ -107,6 +124,7 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
           if (data.status === "DELIVERED" || data.status === "CANCELLED") {
             terminal = true;
             stopAll();
+            onTerminalRef.current?.();
           }
         } catch {
           setError("Could not parse order status update.");
@@ -163,6 +181,7 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
       setOrder(data);
       setConfirmingCancel(false);
       setNowMs(Date.now());
+      onTerminal?.();
     } catch {
       setError("Network error while cancelling.");
     } finally {
@@ -212,6 +231,13 @@ export function OrderStatusCard({ orderId }: { orderId: string }) {
           <h3 className="text-sm font-semibold">
             {isTerminal ? "Past Order" : "Current Order"}
           </h3>
+          {order.items && order.items.length > 0 ? (
+            <p className="mt-0.5 text-xs text-neutral-700">
+              {order.items
+                .map((item) => `${item.quantity}× ${item.name}`)
+                .join(", ")}
+            </p>
+          ) : null}
           <p className="text-xs text-neutral-500">{summaryText}</p>
         </div>
         <span className={statusBadgeClass(order.status)}>

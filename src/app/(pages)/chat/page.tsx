@@ -22,6 +22,24 @@ interface StoredMsg {
   toolCalls?: ToolTraceItem[];
 }
 
+interface OrderListItem {
+  id: string;
+  status: string;
+  total: number;
+  placedAt: string;
+  cancelledAt: string | null;
+  items: Array<{
+    dishId: string;
+    name: string;
+    price: number;
+    quantity: number;
+  }>;
+}
+
+function isTerminalStatus(status: string): boolean {
+  return status === "DELIVERED" || status === "CANCELLED";
+}
+
 export default function ChatPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -36,6 +54,8 @@ export default function ChatPage() {
   const [chatExclusions, setChatExclusions] = useState<string[]>([]);
   const [maxTotal, setMaxTotal] = useState<number | null>(null);
   const [lastOrderId, setLastOrderId] = useState<string | null>(null);
+  const [orders, setOrders] = useState<OrderListItem[]>([]);
+  const [showPastOrders, setShowPastOrders] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [cartBusy, setCartBusy] = useState(false);
@@ -53,26 +73,51 @@ export default function ChatPage() {
     }
   }, []);
 
+  const refreshOrders = useCallback(async () => {
+    const res = await fetch("/api/orders");
+    if (res.status === 401) {
+      setUnauthorized(true);
+      return;
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { orders?: OrderListItem[] };
+      if (data.orders) {
+        setOrders(data.orders);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
 
     async function load() {
       try {
-        const [profileRes, chatRes, cartRes] = await Promise.all([
+        const [profileRes, chatRes, cartRes, ordersRes] = await Promise.all([
           fetch("/api/profile"),
           fetch("/api/chat"),
           fetch("/api/cart"),
+          fetch("/api/orders"),
         ]);
 
         if (!active) return;
         if (
           profileRes.status === 401 ||
           chatRes.status === 401 ||
-          cartRes.status === 401
+          cartRes.status === 401 ||
+          ordersRes.status === 401
         ) {
           setUnauthorized(true);
           router.replace("/login");
           return;
+        }
+
+        if (ordersRes.ok) {
+          const ordersData = (await ordersRes.json()) as {
+            orders?: OrderListItem[];
+          };
+          if (ordersData.orders) {
+            setOrders(ordersData.orders);
+          }
         }
 
         if (profileRes.ok) {
@@ -228,6 +273,7 @@ export default function ChatPage() {
             if (event.maxTotal !== undefined) setMaxTotal(event.maxTotal);
             if (event.lastOrderId !== undefined) setLastOrderId(event.lastOrderId);
             void refreshCart();
+            void refreshOrders();
           } else if (event.type === "done") {
             void fetch("/api/chat")
               .then(async (res) => {
@@ -546,7 +592,86 @@ export default function ChatPage() {
             busy={cartBusy || sending}
             onAdjustQuantity={(dishId, qty) => void handleAdjustQuantity(dishId, qty)}
           />
-          {lastOrderId ? <OrderStatusCard orderId={lastOrderId} /> : null}
+          {(() => {
+            const activeOrders = orders.filter((o) => !isTerminalStatus(o.status));
+            const pastOrders = orders.filter((o) => isTerminalStatus(o.status));
+            return (
+              <>
+                {activeOrders.length > 0 ? (
+                  <div className="flex flex-col gap-3">
+                    {activeOrders.length > 1 ? (
+                      <p className="px-1 text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                        Active Orders ({activeOrders.length})
+                      </p>
+                    ) : null}
+                    {activeOrders.map((order) => (
+                      <OrderStatusCard
+                        key={order.id}
+                        orderId={order.id}
+                        onTerminal={() => void refreshOrders()}
+                      />
+                    ))}
+                  </div>
+                ) : lastOrderId && pastOrders.length === 0 ? (
+                  <OrderStatusCard
+                    orderId={lastOrderId}
+                    onTerminal={() => void refreshOrders()}
+                  />
+                ) : null}
+
+                {pastOrders.length > 0 ? (
+                  <div className="rounded-xl border border-neutral-200 bg-white p-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowPastOrders((prev) => !prev)}
+                      className="flex w-full items-center justify-between text-xs font-semibold text-neutral-800"
+                    >
+                      <span>Past Orders ({pastOrders.length})</span>
+                      <span className="text-[11px] font-normal text-neutral-500">
+                        {showPastOrders ? "Hide" : "Show"}
+                      </span>
+                    </button>
+                    {showPastOrders ? (
+                      <ul className="mt-2.5 space-y-2 text-xs">
+                        {pastOrders.slice(0, 10).map((order) => (
+                          <li
+                            key={order.id}
+                            className="rounded-lg border border-neutral-100 bg-neutral-50 p-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-medium text-neutral-900">
+                                {order.items
+                                  .map((item) => `${item.quantity}× ${item.name}`)
+                                  .join(", ")}
+                              </span>
+                              <span
+                                className={
+                                  order.status === "CANCELLED"
+                                    ? "shrink-0 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-medium text-red-700"
+                                    : "shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-700"
+                                }
+                              >
+                                {order.status}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-neutral-500">
+                              ₹{order.total} ·{" "}
+                              {new Date(order.placedAt).toLocaleString([], {
+                                month: "short",
+                                day: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            );
+          })()}
         </div>
       </div>
     </main>
